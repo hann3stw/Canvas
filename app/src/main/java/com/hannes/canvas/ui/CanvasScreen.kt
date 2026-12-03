@@ -1,0 +1,311 @@
+package com.hannes.canvas.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixNormal
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hannes.canvas.R
+import com.hannes.canvas.ui.theme.CanvasColors
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@Composable
+fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit) {
+    val settings by controller.settings.state.collectAsState()
+    Box(Modifier.fillMaxSize()) {
+        TopBar(controller, onOpenSettings, Modifier.align(Alignment.TopCenter))
+        SideBar(
+            controller,
+            Modifier
+                .align(if (settings.sidebarRight) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 8.dp)
+        )
+        FeedbackPill(controller, Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
+        EyedropperHint(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
+        SizePreview(controller, Modifier.align(Alignment.Center))
+        LoupeOverlay(controller)
+    }
+}
+
+@Composable
+private fun BarIcon(
+    icon: ImageVector,
+    desc: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = if (selected) CanvasColors.Accent else CanvasColors.Icon,
+            disabledContentColor = CanvasColors.IconDim.copy(alpha = 0.4f),
+        ),
+    ) { Icon(icon, contentDescription = desc, modifier = Modifier.size(24.dp)) }
+}
+
+@Composable
+private fun TopBar(controller: CanvasController, onOpenSettings: () -> Unit, modifier: Modifier) {
+    val tool by controller.tool.collectAsState()
+    val color by controller.color.collectAsState()
+    var actionsOpen by remember { mutableStateOf(false) }
+    var brushOpen by remember { mutableStateOf(false) }
+    var colorOpen by remember { mutableStateOf(false) }
+
+    Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.app_name),
+                color = CanvasColors.Icon,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Box {
+                BarIcon(Icons.Filled.Build, stringResource(R.string.actions)) { actionsOpen = true }
+                DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_fit_screen)) },
+                        onClick = { actionsOpen = false; controller.bridge?.fitToScreen() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_clear_layer)) },
+                        onClick = {
+                            actionsOpen = false
+                            controller.bridge?.clearLayer()
+                            controller.show(R.string.feedback_layer_cleared)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings)) },
+                        onClick = { actionsOpen = false; onOpenSettings() },
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                BarIcon(Icons.Filled.Brush, stringResource(R.string.tool_brush), selected = tool == Tool.BRUSH) {
+                    if (tool == Tool.BRUSH) brushOpen = true else controller.setTool(Tool.BRUSH)
+                }
+                if (brushOpen && tool == Tool.BRUSH) BrushPopup(controller) { brushOpen = false }
+            }
+            Box {
+                BarIcon(Icons.Filled.AutoFixNormal, stringResource(R.string.tool_eraser), selected = tool == Tool.ERASER) {
+                    if (tool == Tool.ERASER) brushOpen = true else controller.setTool(Tool.ERASER)
+                }
+                if (brushOpen && tool == Tool.ERASER) BrushPopup(controller) { brushOpen = false }
+            }
+            BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), enabled = false) {}
+            Box(Modifier.padding(start = 6.dp, end = 6.dp)) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(color))
+                        .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        .clickable { colorOpen = true }
+                )
+                if (colorOpen) ColorPopup(controller) { colorOpen = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideBar(controller: CanvasController, modifier: Modifier) {
+    val size by controller.size.collectAsState()
+    val opacity by controller.opacity.collectAsState()
+    val tool by controller.tool.collectAsState()
+    val canUndo by controller.canUndo.collectAsState()
+    val canRedo by controller.canRedo.collectAsState()
+    val eyedropper by controller.eyedropper.collectAsState()
+    // re-read fraction when size / tool changes
+    val sizeFrac = remember(size, tool) { controller.sizeFraction() }
+
+    Surface(
+        color = CanvasColors.Panel,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, CanvasColors.PanelBorder),
+        modifier = modifier,
+    ) {
+        Column(
+            Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            VerticalSlider(
+                value = sizeFrac,
+                onValueChange = { controller.setSizeFraction(it) },
+                onDragStart = { controller.setSizePreview(true) },
+                onDragEnd = { controller.setSizePreview(false) },
+            )
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (eyedropper) CanvasColors.Accent else CanvasColors.Track)
+                    .clickable { if (eyedropper) controller.cancelEyedropper() else controller.startEyedropper() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Colorize, stringResource(R.string.action_eyedropper),
+                    tint = Color.White, modifier = Modifier.size(18.dp)
+                )
+            }
+            VerticalSlider(value = opacity, onValueChange = { controller.setOpacity(it) })
+            Spacer(Modifier.height(4.dp))
+            BarIcon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.action_undo), enabled = canUndo) {
+                controller.undo()
+            }
+            BarIcon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.action_redo), enabled = canRedo) {
+                controller.redo()
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedbackPill(controller: CanvasController, modifier: Modifier) {
+    val fb by controller.feedback.collectAsState()
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(fb?.seq) {
+        if (fb != null) {
+            visible = true
+            delay(1100)
+            visible = false
+        }
+    }
+    AnimatedVisibility(visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        val f = fb ?: return@AnimatedVisibility
+        val text = when {
+            f.argRes != null -> stringResource(f.res, stringResource(f.argRes))
+            f.arg != null -> stringResource(f.res, f.arg)
+            else -> stringResource(f.res)
+        }
+        Surface(color = Color(0xE6202024), shape = RoundedCornerShape(20.dp)) {
+            Text(
+                text,
+                color = Color.White,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EyedropperHint(controller: CanvasController, modifier: Modifier) {
+    val active by controller.eyedropper.collectAsState()
+    val loupe by controller.loupe.collectAsState()
+    AnimatedVisibility(active && loupe == null, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        Surface(color = Color(0xE6202024), shape = RoundedCornerShape(20.dp)) {
+            Text(
+                stringResource(R.string.eyedropper_hint),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SizePreview(controller: CanvasController, modifier: Modifier) {
+    val show by controller.sizePreview.collectAsState()
+    val size by controller.size.collectAsState()
+    val scale by controller.viewScale.collectAsState()
+    if (!show) return
+    val density = LocalDensity.current
+    val diameterDp = with(density) { (size * scale).toDp() }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(maxOf(diameterDp, 4.dp))) {
+            drawCircle(Color.White, radius = this.size.minDimension / 2, style = Stroke(2.dp.toPx()))
+            drawCircle(Color.Black, radius = this.size.minDimension / 2 - 2.dp.toPx(), style = Stroke(1.dp.toPx()))
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(color = Color(0xE6202024), shape = RoundedCornerShape(12.dp)) {
+            Text(
+                stringResource(R.string.size_px, size.roundToInt()),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoupeOverlay(controller: CanvasController) {
+    val l by controller.loupe.collectAsState()
+    val loupe = l ?: return
+    val density = LocalDensity.current
+    val r = with(density) { 44.dp.toPx() }
+    val lift = with(density) { 90.dp.toPx() }
+    Canvas(
+        Modifier
+            .offset { IntOffset((loupe.x - r).roundToInt(), (loupe.y - lift - r).roundToInt()) }
+            .size(with(density) { (r * 2).toDp() })
+    ) {
+        val c = Offset(r, r)
+        drawCircle(Color(loupe.color), radius = r - 6.dp.toPx(), center = c, style = Stroke(16.dp.toPx()))
+        drawCircle(Color.White, radius = r, center = c, style = Stroke(2.dp.toPx()))
+        drawCircle(Color.Black.copy(alpha = 0.4f), radius = r - 14.dp.toPx(), center = c, style = Stroke(1.dp.toPx()))
+    }
+}
+

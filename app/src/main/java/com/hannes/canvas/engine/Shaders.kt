@@ -1,0 +1,159 @@
+package com.hannes.canvas.engine
+
+object Shaders {
+    /** Quad covering a rectangle (uRect) in the coordinate space of uMvp. */
+    const val RECT_VS = """#version 300 es
+layout(location = 0) in vec2 aPos;
+uniform mat4 uMvp;
+uniform vec4 uRect;
+out vec2 vDoc;
+void main() {
+    vec2 p = uRect.xy + aPos * uRect.zw;
+    vDoc = p;
+    gl_Position = uMvp * vec4(p, 0.0, 1.0);
+}
+"""
+
+    const val SOLID_FS = """#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 o;
+void main() { o = uColor; }
+"""
+
+    /**
+     * Composites one layer over the running result (uDst), optionally merging
+     * the in-progress stroke into the layer first. All colors premultiplied.
+     */
+    const val COMPOSITE_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uDst;
+uniform sampler2D uLayer;
+uniform sampler2D uStroke;
+uniform vec2 uDocSize;
+uniform float uOpacity;
+uniform int uMode;
+uniform int uStrokeMode;   // 0 none, 1 paint, 2 erase
+uniform vec4 uStrokeColor; // rgb straight color, a = stroke opacity
+uniform int uAlphaLock;
+out vec4 o;
+
+float overlayCh(float s, float d) {
+    return d <= 0.5 ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d);
+}
+
+vec3 blendFn(vec3 cs, vec3 cd) {
+    if (uMode == 1) return cs * cd;                          // multiply
+    if (uMode == 2) return cs + cd - cs * cd;                // screen
+    if (uMode == 3) return vec3(overlayCh(cs.r, cd.r), overlayCh(cs.g, cd.g), overlayCh(cs.b, cd.b));
+    if (uMode == 4) return min(cs + cd, vec3(1.0));          // add
+    return cs;
+}
+
+void main() {
+    vec2 uv = vDoc / uDocSize;
+    vec4 d = texture(uDst, uv);
+    vec4 s = texture(uLayer, uv);
+    if (uStrokeMode != 0) {
+        float k = texture(uStroke, uv).r * uStrokeColor.a;
+        k = clamp(k, 0.0, 1.0);
+        if (uStrokeMode == 1) {
+            if (uAlphaLock == 1) {
+                s.rgb = uStrokeColor.rgb * k * s.a + s.rgb * (1.0 - k);
+            } else {
+                s = vec4(uStrokeColor.rgb * k, k) + s * (1.0 - k);
+            }
+        } else {
+            s *= (1.0 - k);
+        }
+    }
+    s *= uOpacity;
+    if (uMode == 0) {
+        o = s + d * (1.0 - s.a);
+        return;
+    }
+    vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
+    vec3 cd = d.a > 0.0 ? d.rgb / d.a : vec3(0.0);
+    vec3 b = blendFn(cs, cd);
+    o = vec4((1.0 - d.a) * s.rgb + (1.0 - s.a) * d.rgb + s.a * d.a * b, s.a + d.a - s.a * d.a);
+}
+"""
+
+    /** Draws the composite to the screen over a checkerboard (visible if transparent). */
+    const val DISPLAY_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uTex;
+uniform vec2 uDocSize;
+out vec4 o;
+void main() {
+    vec4 c = texture(uTex, vDoc / uDocSize);
+    float k = mod(floor(vDoc.x / 24.0) + floor(vDoc.y / 24.0), 2.0);
+    vec3 bg = mix(vec3(0.78), vec3(0.92), k);
+    o = vec4(c.rgb + bg * (1.0 - c.a), 1.0);
+}
+"""
+
+    /** Samples a coverage texture (stroke buffer) for baking into a layer. */
+    const val STROKE_BAKE_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uStroke;
+uniform vec2 uDocSize;
+uniform vec4 uStrokeColor; // straight rgb, a = opacity
+out vec4 o;
+void main() {
+    float k = clamp(texture(uStroke, vDoc / uDocSize).r * uStrokeColor.a, 0.0, 1.0);
+    o = vec4(uStrokeColor.rgb * k, k);
+}
+"""
+
+    /** Instanced dab quads. */
+    const val DAB_VS = """#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec4 aDab;   // x, y, radius, alpha
+layout(location = 2) in float aAngle;
+uniform mat4 uMvp;
+out vec2 vLocal;
+out float vAlpha;
+out float vRadius;
+void main() {
+    vec2 c = aPos * 2.0 - 1.0;
+    float r = aDab.z + 1.0;
+    vLocal = c * (r / aDab.z);
+    float ca = cos(aAngle);
+    float sa = sin(aAngle);
+    vec2 rc = vec2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
+    vAlpha = aDab.w;
+    vRadius = aDab.z;
+    gl_Position = uMvp * vec4(aDab.xy + rc * r, 0.0, 1.0);
+}
+"""
+
+    const val DAB_FS = """#version 300 es
+precision highp float;
+in vec2 vLocal;
+in float vAlpha;
+in float vRadius;
+uniform float uHardness;
+uniform int uOutMode;   // 0 coverage into R, 1 premultiplied color
+uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
+out vec4 o;
+void main() {
+    float d = length(vLocal);
+    if (d >= 1.0) discard;
+    float aa = min(1.0, 1.2 / vRadius);
+    float w = max(1.0 - uHardness, aa);
+    float f = clamp((1.0 - d) / w, 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    float c = f * vAlpha;
+    if (uOutMode == 0) {
+        o = vec4(c, 0.0, 0.0, c);
+    } else {
+        float a = c * uColor.a;
+        o = vec4(uColor.rgb * a, a);
+    }
+}
+"""
+}

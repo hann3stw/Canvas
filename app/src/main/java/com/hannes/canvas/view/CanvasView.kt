@@ -1,0 +1,500 @@
+package com.hannes.canvas.view
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Matrix
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLExt
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.ViewConfiguration
+import androidx.graphics.lowlatency.GLFrontBufferedRenderer
+import androidx.graphics.opengl.GLRenderer
+import androidx.graphics.opengl.egl.EGLConfigAttributes
+import androidx.graphics.opengl.egl.EGLSpec
+import androidx.input.motionprediction.MotionEventPredictor
+import com.hannes.canvas.R
+import com.hannes.canvas.brush.DabBuffer
+import com.hannes.canvas.brush.InputPoint
+import com.hannes.canvas.brush.StrokeBuilder
+import com.hannes.canvas.engine.CanvasEngine
+import com.hannes.canvas.engine.EngineListener
+import com.hannes.canvas.engine.StrokeSegment
+import com.hannes.canvas.engine.StrokeStyle
+import com.hannes.canvas.input.FingerGestureDetector
+import com.hannes.canvas.input.StylusButtonDetector
+import com.hannes.canvas.settings.PenAction
+import com.hannes.canvas.settings.PenGesture
+import com.hannes.canvas.ui.CanvasBridge
+import com.hannes.canvas.ui.CanvasController
+import com.hannes.canvas.ui.Loupe
+import com.hannes.canvas.ui.Tool
+
+/** EGL spec requesting an OpenGL ES 3 context (the default is ES 2). */
+private object Es3EglSpec : EGLSpec by EGLSpec.V14 {
+    override fun eglCreateContext(config: EGLConfig): EGLContext {
+        val ctx = EGL14.eglCreateContext(
+            EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY), config, EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0
+        )
+        return if (ctx == null || ctx == EGL14.EGL_NO_CONTEXT) EGLSpec.V14.eglCreateContext(config) else ctx
+    }
+}
+
+/**
+ * The drawing surface: low-latency front-buffered OpenGL rendering, stylus input
+ * with motion prediction, finger navigation and S Pen button gestures.
+ */
+@SuppressLint("ViewConstructor")
+class CanvasView(
+    context: Context,
+    private val controller: CanvasController,
+    val docWidth: Int,
+    val docHeight: Int,
+) : SurfaceView(context), CanvasBridge, EngineListener {
+
+    private val glRenderer = GLRenderer(
+        eglSpecFactory = { Es3EglSpec },
+        eglConfigFactory = {
+            loadConfig(EGLConfigAttributes {
+                include(EGLConfigAttributes.RGBA_8888)
+                EGL14.EGL_RENDERABLE_TYPE to EGLExt.EGL_OPENGL_ES3_BIT_KHR
+            }) ?: loadConfig(EGLConfigAttributes.RGBA_8888)
+                ?: throw IllegalStateException("No EGL config")
+        },
+    ).also { it.start("CanvasGL") }
+
+    private val engine = CanvasEngine(docWidth, docHeight, this)
+    private var renderer: GLFrontBufferedRenderer<StrokeSegment>? =
+        GLFrontBufferedRenderer(this, engine, glRenderer)
+
+    private val predictor = MotionEventPredictor.newInstance(this)
+    private val strokeBuilder = StrokeBuilder()
+
+    /** Document -> view transform. */
+    private val viewMatrix = Matrix()
+    private val inverse = Matrix()
+    private var fitted = false
+    private val pt = FloatArray(2)
+
+    /** Disabled while a full-screen page (settings) covers the canvas. */
+    var inputEnabled = true
+
+    // --------------------------------------------------------- stylus state
+
+    private enum class StrokeMode { NONE, DRAW, PICK, IGNORE }
+
+    private var mode = StrokeMode.NONE
+    private var stylusPointerId = -1
+    private var style: StrokeStyle? = null
+    private var lastPoint: InputPoint? = null
+    private var pickInFlight = false
+    private var pickPending: FloatArray? = null
+    private var lastPickedColor: Int? = null
+    private var lastStylusTime = 0L
+    private var hovering = false
+
+    val buttonDetector = StylusButtonDetector(
+        listener = object : StylusButtonDetector.Listener {
+            override fun onClicks(count: Int) {
+                val gesture = when (count) {
+                    1 -> PenGesture.SINGLE
+                    2 -> PenGesture.DOUBLE
+                    else -> PenGesture.TRIPLE
+                }
+                controller.perform(controller.settings.current.actionFor(gesture))
+            }
+        },
+        clickWindowMs = { controller.settings.current.clickWindowMs.toLong() },
+        maxClickPressMs = { controller.settings.current.maxClickPressMs.toLong() },
+        highestBoundClick = {
+            val s = controller.settings.current
+            when {
+                s.actionFor(PenGesture.TRIPLE) != PenAction.NONE -> 3
+                s.actionFor(PenGesture.DOUBLE) != PenAction.NONE -> 2
+                else -> 1
+            }
+        },
+    )
+
+    private val fingers = FingerGestureDetector(
+        ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        object : FingerGestureDetector.Listener {
+            override fun onTransform(panX: Float, panY: Float, scale: Float, rotationDeg: Float, focusX: Float, focusY: Float) {
+                viewMatrix.postTranslate(panX, panY)
+                val current = currentScale()
+                val s = (current * scale).coerceIn(MIN_SCALE, MAX_SCALE) / current
+                viewMatrix.postScale(s, s, focusX, focusY)
+                if (rotationDeg != 0f) viewMatrix.postRotate(rotationDeg, focusX, focusY)
+                onViewChanged()
+            }
+
+            override fun onTransformEnd() = Unit
+            override fun onTwoFingerTap() = controller.undo()
+            override fun onThreeFingerTap() = controller.redo()
+            override fun oneFingerPanEnabled() = controller.settings.current.oneFingerPan
+            override fun tapGesturesEnabled() = controller.settings.current.fingerTapGestures
+        },
+    )
+
+    init {
+        controller.bridge = this
+        controller.onHistoryChanged(false, false)
+        isFocusable = true
+        holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: android.view.SurfaceHolder) = Unit
+            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {
+                requestRedraw()
+            }
+            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
+        })
+    }
+
+    // --------------------------------------------------------- view transform
+
+    private fun currentScale(): Float {
+        val v = FloatArray(9)
+        viewMatrix.getValues(v)
+        return kotlin.math.hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y])
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!fitted) {
+            fitToScreen()
+            fitted = true
+        } else {
+            // Keep the content centered when the screen rotates.
+            viewMatrix.postTranslate((w - oldw) / 2f, (h - oldh) / 2f)
+            onViewChanged()
+        }
+    }
+
+    override fun fitToScreen() {
+        if (width == 0 || height == 0) return
+        val s = minOf(width / docWidth.toFloat(), height / docHeight.toFloat()) * 0.94f
+        viewMatrix.reset()
+        viewMatrix.postScale(s, s)
+        viewMatrix.postTranslate((width - docWidth * s) / 2f, (height - docHeight * s) / 2f)
+        onViewChanged()
+    }
+
+    private var redrawScheduled = false
+    private val frameCallback = Choreographer.FrameCallback {
+        redrawScheduled = false
+        renderer?.renderMultiBufferedLayer(emptyList())
+    }
+
+    private fun onViewChanged() {
+        val v = FloatArray(9)
+        viewMatrix.getValues(v)
+        engine.viewMatrix = v
+        viewMatrix.invert(inverse)
+        controller.setViewScale(kotlin.math.hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y]))
+        requestRedraw()
+    }
+
+    private fun requestRedraw() {
+        if (!redrawScheduled) {
+            redrawScheduled = true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
+
+    private fun toDoc(x: Float, y: Float): FloatArray {
+        pt[0] = x; pt[1] = y
+        inverse.mapPoints(pt)
+        return pt
+    }
+
+    // ------------------------------------------------------------ input
+
+    /**
+     * Called by the activity for every stylus event of the window (touch, hover and
+     * button events) so side-button clicks are seen even over UI controls.
+     */
+    fun observeStylus(e: MotionEvent) {
+        val a = e.actionMasked
+        val touching = a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE ||
+            a == MotionEvent.ACTION_POINTER_DOWN ||
+            a == StylusButtonDetector.SAMSUNG_PEN_DOWN || a == StylusButtonDetector.SAMSUNG_PEN_MOVE
+        lastStylusTime = e.eventTime
+        when (a) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> hovering = true
+            MotionEvent.ACTION_HOVER_EXIT -> hovering = false
+        }
+        if (fingers.isActive) fingers.taint()
+        // The pen-down itself is handled in onTouchEvent (decides HOLD vs. normal stroke).
+        if (a != MotionEvent.ACTION_DOWN && a != StylusButtonDetector.SAMSUNG_PEN_DOWN) {
+            buttonDetector.onStylusEvent(e, touching)
+        }
+    }
+
+    private fun stylusIndex(e: MotionEvent): Int {
+        for (i in 0 until e.pointerCount) {
+            val t = e.getToolType(i)
+            if (t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER) return i
+        }
+        return -1
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!inputEnabled) return false
+        val si = stylusIndex(e)
+        if (si >= 0 || mode != StrokeMode.NONE) {
+            handleStylus(e, si)
+            return true
+        }
+        // Finger: navigation only. Ignore fingers while the pen is near (palm).
+        val stylusNear = hovering || e.eventTime - lastStylusTime < PALM_GUARD_MS
+        if (stylusNear && e.actionMasked == MotionEvent.ACTION_DOWN) {
+            fingers.onTouchEvent(e)
+            fingers.taint()
+            return true
+        }
+        fingers.onTouchEvent(e)
+        return true
+    }
+
+    private fun handleStylus(e: MotionEvent, si: Int) {
+        var action = e.actionMasked
+        // Map Samsung legacy side-button actions.
+        when (action) {
+            StylusButtonDetector.SAMSUNG_PEN_DOWN -> action = MotionEvent.ACTION_DOWN
+            StylusButtonDetector.SAMSUNG_PEN_UP -> action = MotionEvent.ACTION_UP
+            StylusButtonDetector.SAMSUNG_PEN_MOVE -> action = MotionEvent.ACTION_MOVE
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (si < 0 || e.actionIndex != si || mode != StrokeMode.NONE) return
+                stylusPointerId = e.getPointerId(si)
+                fingers.taint()
+                requestUnbufferedDispatch(e)
+                val hold = buttonDetector.onPenDown(e)
+                beginStroke(e, si, hold)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val idx = e.findPointerIndex(stylusPointerId)
+                if (idx < 0) return
+                moveStroke(e, idx)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = e.findPointerIndex(stylusPointerId)
+                if (idx < 0 || e.actionIndex != idx) return
+                val canceled = e.flags and MotionEvent.FLAG_CANCELED != 0
+                endStroke(e, idx, canceled)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val idx = e.findPointerIndex(stylusPointerId)
+                endStroke(e, idx, true)
+            }
+        }
+    }
+
+    private fun beginStroke(e: MotionEvent, idx: Int, hold: Boolean) {
+        val s = controller.settings.current
+        var tool = controller.tool.value
+        mode = StrokeMode.DRAW
+        if (hold) {
+            when (val act = s.actionFor(PenGesture.HOLD)) {
+                PenAction.ERASER -> tool = Tool.ERASER
+                PenAction.EYEDROPPER -> mode = StrokeMode.PICK
+                PenAction.NONE -> Unit
+                else -> {
+                    controller.perform(act)
+                    mode = StrokeMode.IGNORE
+                }
+            }
+        }
+        if (e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER) tool = Tool.ERASER
+        if (mode == StrokeMode.DRAW && controller.eyedropper.value) mode = StrokeMode.PICK
+
+        when (mode) {
+            StrokeMode.PICK -> {
+                lastPickedColor = null
+                pick(e.getX(idx), e.getY(idx))
+            }
+            StrokeMode.DRAW -> {
+                val brush = if (tool == Tool.ERASER) controller.eraserBrush.value else controller.brush.value
+                val size = if (tool == controller.tool.value) controller.size.value else brush.defaultSize
+                val opacity = if (tool == controller.tool.value) controller.opacity.value else brush.defaultOpacity
+                if (hold && tool == Tool.ERASER) controller.show(R.string.feedback_eraser)
+                style = StrokeStyle(
+                    erase = tool == Tool.ERASER,
+                    color = controller.color.value,
+                    opacity = opacity,
+                    hardness = brush.hardness,
+                    buildUp = brush.buildUp,
+                )
+                strokeBuilder.begin(brush, size, controller.smoothingOverride.value)
+                predictor.record(e)
+                val dabs = DabBuffer()
+                addSamples(e, idx, dabs)
+                send(dabs, predicted = null, begin = true, end = false)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun moveStroke(e: MotionEvent, idx: Int) {
+        when (mode) {
+            StrokeMode.DRAW -> {
+                predictor.record(e)
+                val dabs = DabBuffer()
+                addSamples(e, idx, dabs)
+                var predicted: DabBuffer? = null
+                if (controller.settings.current.motionPrediction) {
+                    predictor.predict()?.let { pe ->
+                        val pts = ArrayList<InputPoint>()
+                        val pi = pe.findPointerIndex(stylusPointerId).takeIf { it >= 0 } ?: 0
+                        for (h in 0 until pe.historySize) pts.add(historicalPoint(pe, pi, h))
+                        pts.add(currentPoint(pe, pi))
+                        pe.recycle()
+                        predicted = DabBuffer(64).also { strokeBuilder.predict(pts, it) }
+                    }
+                }
+                send(dabs, predicted, begin = false, end = false)
+            }
+            StrokeMode.PICK -> pick(e.getX(idx), e.getY(idx))
+            else -> Unit
+        }
+    }
+
+    private fun endStroke(e: MotionEvent, idx: Int, canceled: Boolean) {
+        when (mode) {
+            StrokeMode.DRAW -> {
+                val dabs = DabBuffer()
+                if (idx >= 0 && !canceled) addSamples(e, idx, dabs)
+                if (!canceled) strokeBuilder.end(lastPoint, dabs)
+                val seg = StrokeSegment(style!!, dabs, null, begin = false, end = true, cancel = canceled)
+                renderer?.renderFrontBufferedLayer(seg)
+                renderer?.commit()
+            }
+            StrokeMode.PICK -> controller.finishPick(lastPickedColor)
+            else -> Unit
+        }
+        mode = StrokeMode.NONE
+        stylusPointerId = -1
+        lastPoint = null
+    }
+
+    private fun send(dabs: DabBuffer, predicted: DabBuffer?, begin: Boolean, end: Boolean) {
+        val st = style ?: return
+        renderer?.renderFrontBufferedLayer(StrokeSegment(st, dabs, predicted, begin, end))
+    }
+
+    private fun addSamples(e: MotionEvent, idx: Int, out: DabBuffer) {
+        for (h in 0 until e.historySize) {
+            val p = historicalPoint(e, idx, h)
+            strokeBuilder.add(p, out)
+            lastPoint = p
+        }
+        val p = currentPoint(e, idx)
+        strokeBuilder.add(p, out)
+        lastPoint = p
+    }
+
+    private fun mapPressure(p: Float) = controller.settings.current.pressureCurve.map(p)
+
+    private fun historicalPoint(e: MotionEvent, i: Int, h: Int): InputPoint {
+        val d = toDoc(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
+        return InputPoint(
+            d[0], d[1],
+            mapPressure(e.getHistoricalPressure(i, h)),
+            e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h),
+            e.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, i, h),
+            e.getHistoricalEventTimeNanos(h) / 1_000_000.0,
+        )
+    }
+
+    private fun currentPoint(e: MotionEvent, i: Int): InputPoint {
+        val d = toDoc(e.getX(i), e.getY(i))
+        return InputPoint(
+            d[0], d[1],
+            mapPressure(e.getPressure(i)),
+            e.getAxisValue(MotionEvent.AXIS_TILT, i),
+            e.getAxisValue(MotionEvent.AXIS_ORIENTATION, i),
+            e.eventTimeNanos / 1_000_000.0,
+        )
+    }
+
+    // ---------------------------------------------------------- eyedropper
+
+    private var pickViewX = 0f
+    private var pickViewY = 0f
+
+    private fun pick(vx: Float, vy: Float) {
+        pickViewX = vx; pickViewY = vy
+        val d = toDoc(vx, vy)
+        if (pickInFlight) {
+            pickPending = floatArrayOf(d[0], d[1])
+            return
+        }
+        pickInFlight = true
+        val x = d[0]
+        val y = d[1]
+        renderer?.execute { engine.runGl { pickColor(x, y) } }
+    }
+
+    override fun onColorPicked(color: Int) {
+        pickInFlight = false
+        if (mode == StrokeMode.PICK) {
+            lastPickedColor = color
+            controller.updateLoupe(Loupe(pickViewX, pickViewY, color))
+        }
+        pickPending?.let { p ->
+            pickPending = null
+            pickInFlight = true
+            renderer?.execute { engine.runGl { pickColor(p[0], p[1]) } }
+        }
+    }
+
+    // ------------------------------------------------------ engine callbacks
+
+    override fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean) =
+        controller.onHistoryChanged(canUndo, canRedo)
+
+    override fun onDocumentReady(width: Int, height: Int) = requestRedraw()
+
+    // ------------------------------------------------------------ bridge
+
+    override fun undo() {
+        renderer?.execute {
+            engine.runGl { if (performUndo()) renderer?.renderMultiBufferedLayer(emptyList()) }
+        }
+    }
+
+    override fun redo() {
+        renderer?.execute {
+            engine.runGl { if (performRedo()) renderer?.renderMultiBufferedLayer(emptyList()) }
+        }
+    }
+
+    override fun clearLayer() {
+        renderer?.execute {
+            engine.runGl {
+                clearCurrentLayer()
+                renderer?.renderMultiBufferedLayer(emptyList())
+            }
+        }
+    }
+
+    fun redraw() = requestRedraw()
+
+    fun release() {
+        buttonDetector.reset()
+        renderer?.release(true)
+        renderer = null
+        glRenderer.stop(false)
+    }
+
+    companion object {
+        const val MIN_SCALE = 0.05f
+        const val MAX_SCALE = 64f
+        const val PALM_GUARD_MS = 400L
+    }
+}

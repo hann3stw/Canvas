@@ -1,0 +1,25 @@
+# Canvas
+
+Procreate-style drawing app for Android (optimized for Samsung Galaxy Tab S8 + S Pen).
+
+## Install the latest build
+
+1. On the tablet, open the repository's **Releases** page and download `Canvas-debug.apk` from the release **latest**
+   (alternatively: *Actions* → latest run → artifact `Canvas-debug-…`, a ZIP containing the APK).
+2. Open the APK and allow installing from this source if Android asks.
+3. Every build is signed with the same debug key (`keystore/debug.keystore`), so new builds install
+   over the old one without losing data.
+
+## Build
+
+`./gradlew assembleDebug` (JDK 17+, Android SDK 36). CI: `.github/workflows/build.yml`.
+
+## Status
+
+- [x] Phase 1 – canvas, low-latency drawing with pressure, navigation, undo, S Pen button gestures, settings (EN/DE)
+- [ ] Phase 2 – brush engine, built-in brushes, brush editor, favorites
+- [ ] Phase 3 – layers
+- [ ] Phase 4 – color picker, selection, transform, fill
+- [ ] Phase 5 – reference images
+- [ ] Phase 6 – gallery, saving, export
+- [ ] Phase 7 – timelapse

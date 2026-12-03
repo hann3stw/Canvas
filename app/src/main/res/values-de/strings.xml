@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stift-Aktionen -->
+    <string name="action_eraser">Radierer</string>
+    <string name="action_next_brush">Nächster Favoriten-Pinsel</string>
+    <string name="action_undo">Rückgängig</string>
+    <string name="action_redo">Wiederholen</string>
+    <string name="action_eyedropper">Pipette</string>
+    <string name="action_swap_color">Zur vorherigen Farbe wechseln</string>
+    <string name="action_next_layer">Nächste Ebene</string>
+    <string name="action_none">Nichts</string>
+
+    <!-- Stift-Gesten -->
+    <string name="gesture_hold">Halten beim Zeichnen</string>
+    <string name="gesture_single">Einfachklick</string>
+    <string name="gesture_double">Doppelklick</string>
+    <string name="gesture_triple">Dreifachklick</string>
+
+    <!-- Pinsel -->
+    <string name="brush_ink_pen">Tintenstift</string>
+    <string name="brush_soft">Weicher Pinsel</string>
+    <string name="brush_airbrush">Airbrush</string>
+    <string name="brush_hard_eraser">Harter Radierer</string>
+    <string name="brush_soft_eraser">Weicher Radierer</string>
+
+    <!-- Füllmethoden -->
+    <string name="blend_normal">Normal</string>
+    <string name="blend_multiply">Multiplizieren</string>
+    <string name="blend_screen">Negativ multiplizieren</string>
+    <string name="blend_overlay">Überlagern</string>
+    <string name="blend_add">Hinzufügen</string>
+
+    <!-- Feedback -->
+    <string name="feedback_undo">Rückgängig</string>
+    <string name="feedback_nothing_to_undo">Nichts rückgängig zu machen</string>
+    <string name="feedback_redo">Wiederholen</string>
+    <string name="feedback_nothing_to_redo">Nichts zu wiederholen</string>
+    <string name="feedback_brush">Pinsel: %1$s</string>
+    <string name="feedback_color_swapped">Vorherige Farbe</string>
+    <string name="feedback_eyedropper">Pipette</string>
+    <string name="feedback_eraser">Radierer</string>
+    <string name="feedback_brush_tool">Pinsel</string>
+    <string name="feedback_layer">Ebene %1$s</string>
+    <string name="feedback_layer_cleared">Ebene geleert</string>
+
+    <!-- Leinwand -->
+    <string name="actions">Aktionen</string>
+    <string name="action_fit_screen">An Bildschirm anpassen</string>
+    <string name="action_clear_layer">Ebene leeren</string>
+    <string name="settings">Einstellungen</string>
+    <string name="tool_brush">Pinsel</string>
+    <string name="tool_eraser">Radierer</string>
+    <string name="layers">Ebenen</string>
+    <string name="eyedropper_hint">Berühre die Leinwand, um eine Farbe aufzunehmen</string>
+    <string name="size_px">%1$d px</string>
+    <string name="brush_library">Pinsel</string>
+    <string name="eraser_library">Radierer-Pinsel</string>
+    <string name="smoothing_value">Stabilisierung: %1$d %%</string>
+    <string name="colors">Farben</string>
+    <string name="recent_colors">Zuletzt benutzt</string>
+    <string name="back">Zurück</string>
+    <string name="clear">Leeren</string>
+
+    <!-- Einstellungen -->
+    <string name="settings_language">Sprache</string>
+    <string name="settings_spen">S-Pen-Seitentaste</string>
+    <string name="settings_spen_hint">Lege fest, was jede Tastengeste auslöst. Klicks funktionieren auch, während der Stift über dem Display schwebt.</string>
+    <string name="settings_click_window">Klick-Zeitfenster: %1$d ms</string>
+    <string name="settings_max_click_press">Längster Druck, der noch als Klick zählt: %1$d ms</string>
+    <string name="button_test">Tastentest</string>
+    <string name="button_test_desc">Zeigt, welche S-Pen-Tasten-Events bei Canvas ankommen</string>
+    <string name="settings_drawing">Zeichnen</string>
+    <string name="pressure_curve">Druckkurve</string>
+    <string name="curve_linear">Linear</string>
+    <string name="curve_soft">Weich</string>
+    <string name="curve_firm">Fest</string>
+    <string name="pressure_curve_hint">Ziehe die beiden Punkte. Links/unten: leichter Druck, rechts/oben: voller Druck.</string>
+    <string name="settings_prediction">Bewegungsvorhersage</string>
+    <string name="settings_prediction_desc">Zeichnet minimal vor dem Stift, um Verzögerung zu verbergen</string>
+    <string name="settings_one_finger_pan">Leinwand mit einem Finger verschieben</string>
+    <string name="settings_finger_taps">Finger-Tipp-Gesten</string>
+    <string name="settings_finger_taps_desc">Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen</string>
+    <string name="settings_interface">Oberfläche</string>
+    <string name="settings_sidebar_right">Seitenleiste rechts</string>
+    <string name="settings_feedback">Aktions-Feedback einblenden</string>
+    <string name="settings_about">Über</string>
+    <string name="version">Version %1$s</string>
+
+    <!-- Tastentest -->
+    <string name="button_test_instructions">Klicke, doppelklicke, dreifachklicke oder halte die S-Pen-Seitentaste – während der Stift über dem Display schwebt oder es berührt. Rechts stehen die rohen Events, die Canvas empfängt.</string>
+    <string name="button_test_air_command">Wenn Klicks beim Schweben hier nicht ankommen, fängt vermutlich Samsungs Air Command sie ab. Schalte „Air Command mit Stifttaste öffnen“ aus unter Einstellungen → Erweiterte Funktionen → S Pen → Air Command.</string>
+    <string name="button_pressed">Taste gedrückt</string>
+    <string name="button_released">Taste losgelassen</string>
+    <string name="detected_gesture">Erkannt: %1$s (#%2$d)</string>
+    <string name="no_gesture_yet">Noch keine Geste erkannt</string>
+    <string name="move_events">Bewegungs-Events (nicht gelistet): %1$d</string>
+</resources>
