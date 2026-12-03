@@ -90,7 +90,28 @@ uniform sampler2D uTex;
 uniform vec2 uDocSize;
 out vec4 o;
 void main() {
-    vec4 c = texture(uTex, vDoc / uDocSize);
+    // Footprint of this screen pixel in document pixels (handles zoom and rotation).
+    vec2 dx = dFdx(vDoc);
+    vec2 dy = dFdy(vDoc);
+    float texelsPerPixel = max(length(dx), length(dy));
+    vec4 c;
+    if (texelsPerPixel <= 1.05) {
+        c = texture(uTex, vDoc / uDocSize);
+    } else {
+        // Zoomed out: box-filter the footprint so thin lines do not shimmer or break up.
+        int n = int(min(ceil(texelsPerPixel), 4.0));
+        float fn = float(n);
+        c = vec4(0.0);
+        for (int j = 0; j < 4; j++) {
+            if (j >= n) break;
+            for (int i = 0; i < 4; i++) {
+                if (i >= n) break;
+                vec2 off = dx * ((float(i) + 0.5) / fn - 0.5) + dy * ((float(j) + 0.5) / fn - 0.5);
+                c += texture(uTex, (vDoc + off) / uDocSize);
+            }
+        }
+        c /= fn * fn;
+    }
     float k = mod(floor(vDoc.x / 24.0) + floor(vDoc.y / 24.0), 2.0);
     vec3 bg = mix(vec3(0.78), vec3(0.92), k);
     o = vec4(c.rgb + bg * (1.0 - c.a), 1.0);

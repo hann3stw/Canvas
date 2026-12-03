@@ -40,10 +40,10 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        // Phase 1: one canvas the size of the screen (landscape).
+        // Default canvas: 1.5x the screen resolution (landscape) so it stays sharp when zoomed in.
         val bounds = windowManager.maximumWindowMetrics.bounds
-        val docW = maxOf(bounds.width(), bounds.height())
-        val docH = minOf(bounds.width(), bounds.height())
+        val docW = (maxOf(bounds.width(), bounds.height()) * 3) / 2
+        val docH = (minOf(bounds.width(), bounds.height()) * 3) / 2
         canvasView = CanvasView(this, app.controller, docW, docH)
 
         val compose = ComposeView(this).apply {
