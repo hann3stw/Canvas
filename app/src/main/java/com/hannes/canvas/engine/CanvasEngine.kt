@@ -52,7 +52,7 @@ class CanvasEngine(
     private val docWidth: Int,
     private val docHeight: Int,
     private val listener: EngineListener,
-) : GLFrontBufferedRenderer.Callback<StrokeSegment> {
+) : GLFrontBufferedRenderer.Callback<Int> {
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -98,7 +98,24 @@ class CanvasEngine(
     private val view4 = FloatArray(16)
     private val screenMvp = FloatArray(16)
 
+    /**
+     * Segments produced by the input thread. The renderer gets only one render token per
+     * frame; each frame drains everything that arrived since, so input at 240 Hz never
+     * queues up behind a 120 Hz display (that backlog was the visible lag).
+     */
+    private val inbox = java.util.concurrent.ConcurrentLinkedQueue<StrokeSegment>()
+    private val frontRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Called on the UI thread. Returns true if the caller must request a front-buffer render. */
+    fun submit(seg: StrokeSegment): Boolean {
+        inbox.add(seg)
+        return frontRequested.compareAndSet(false, true)
+    }
+
     private var strokeActive = false
+    private lateinit var pred: RenderTarget
+    private val predBounds = IRect()
+    private val frameDirty = IRect()
     private var strokeStyle: StrokeStyle? = null
     private val strokeBounds = IRect()
     private val dirtyTmp = IRect()
@@ -155,6 +172,11 @@ class CanvasEngine(
             null
         }
         stroke = hdrStroke ?: RenderTarget(docWidth, docHeight, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE)
+        pred = if (hdrStroke != null) {
+            RenderTarget(docWidth, docHeight, GLES30.GL_R16F, GLES30.GL_RED, GLES30.GL_HALF_FLOAT)
+        } else {
+            RenderTarget(docWidth, docHeight, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE)
+        }
         Log.i(TAG, "GL: ${GLES30.glGetString(GLES30.GL_VERSION)} / ${GLES30.glGetString(GLES30.GL_RENDERER)}")
 
         Matrix.orthoM(docProj, 0, 0f, docWidth.toFloat(), 0f, docHeight.toFloat(), -1f, 1f)
@@ -175,21 +197,16 @@ class CanvasEngine(
         height: Int,
         bufferInfo: BufferInfo,
         transform: FloatArray,
-        param: StrokeSegment,
+        param: Int,
     ) {
         this.eglManager = eglManager
         val target = Gl.currentFramebuffer()
         ensureInit()
-        processSegment(param)
+        drainInbox(withPrediction = true)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target)
         GLES30.glViewport(0, 0, bufferInfo.width, bufferInfo.height)
         computeScreenMvp(bufferInfo, transform)
         drawDocument()
-        val pred = param.predicted
-        val style = strokeStyle
-        if (strokeActive && pred != null && pred.count > 0 && style != null && !style.erase) {
-            drawDabs(pred, screenMvp, outColor = true, style = style)
-        }
     }
 
     override fun onDrawMultiBufferedLayer(
@@ -198,12 +215,12 @@ class CanvasEngine(
         height: Int,
         bufferInfo: BufferInfo,
         transform: FloatArray,
-        params: Collection<StrokeSegment>,
+        params: Collection<Int>,
     ) {
         this.eglManager = eglManager
         val target = Gl.currentFramebuffer()
         ensureInit()
-        for (p in params) processSegment(p)
+        drainInbox(withPrediction = false)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target)
         GLES30.glViewport(0, 0, bufferInfo.width, bufferInfo.height)
         GLES30.glClearColor(BG_R, BG_G, BG_B, 1f)
@@ -212,6 +229,34 @@ class CanvasEngine(
         drawDocument()
     }
 
+    /** Processes every queued segment, updates the prediction and recomposites once. */
+    private fun drainInbox(withPrediction: Boolean) {
+        frontRequested.set(false)
+        frameDirty.setEmpty()
+        var latestPrediction: DabBuffer? = null
+        while (true) {
+            val seg = inbox.poll() ?: break
+            processSegment(seg, frameDirty)
+            if (seg.end || seg.cancel) latestPrediction = null
+            else if (seg.predicted != null) latestPrediction = seg.predicted
+        }
+        // Remove last frame's prediction.
+        if (!predBounds.isEmpty) {
+            clearRegion(pred, predBounds)
+            frameDirty.union(predBounds)
+            predBounds.setEmpty()
+        }
+        val style = strokeStyle
+        val p = latestPrediction
+        if (withPrediction && strokeActive && style != null && p != null && p.count > 0) {
+            pred.bind()
+            drawDabs(p, docProj, outColor = false, style = style)
+            dabBounds(p, predBounds)
+            predBounds.clip(docWidth, docHeight)
+            frameDirty.union(predBounds)
+        }
+        if (!frameDirty.isEmpty) compositeRegion(frameDirty)
+    }
     private fun computeScreenMvp(bufferInfo: BufferInfo, transform: FloatArray) {
         Matrix.orthoM(tmpM, 0, 0f, bufferInfo.width.toFloat(), 0f, bufferInfo.height.toFloat(), -1f, 1f)
         Matrix.multiplyMM(tmpM2, 0, tmpM, 0, transform, 0)
@@ -234,7 +279,7 @@ class CanvasEngine(
 
     // ------------------------------------------------------------- strokes
 
-    private fun processSegment(seg: StrokeSegment) {
+    private fun processSegment(seg: StrokeSegment, dirty: IRect) {
         if (seg.consumed) return
         seg.consumed = true
         val doc = document ?: return
@@ -252,13 +297,23 @@ class CanvasEngine(
             dabBounds(seg.dabs, dirtyTmp)
             dirtyTmp.clip(docWidth, docHeight)
             strokeBounds.union(dirtyTmp)
-            compositeRegion(dirtyTmp)
+            dirty.union(dirtyTmp)
         }
         if (seg.cancel) {
             discardStroke()
         } else if (seg.end) {
             bakeStroke()
         }
+    }
+
+    private fun clearRegion(t: RenderTarget, r: IRect) {
+        if (r.isEmpty) return
+        t.bind()
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glScissor(r.left, r.top, r.width, r.height)
+        GLES30.glClearColor(0f, 0f, 0f, 0f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
     }
 
     private fun dabBounds(d: DabBuffer, out: IRect) {
@@ -400,6 +455,7 @@ class CanvasEngine(
             bindTex(0, src.texture, progComposite, "uDst")
             bindTex(1, layer.target.texture, progComposite, "uLayer")
             bindTex(2, stroke.texture, progComposite, "uStroke")
+            bindTex(3, pred.texture, progComposite, "uPred")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
             GLES30.glUniform1i(loc(progComposite, "uMode"), layer.blendMode.glId)
             val withStroke = strokeActive && style != null && index == doc.currentIndex
@@ -421,7 +477,7 @@ class CanvasEngine(
             )
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        for (unit in 0..2) {
+        for (unit in 0..3) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         }

@@ -68,7 +68,7 @@ class CanvasView(
     ).also { it.start("CanvasGL") }
 
     private val engine = CanvasEngine(docWidth, docHeight, this)
-    private var renderer: GLFrontBufferedRenderer<StrokeSegment>? =
+    private var renderer: GLFrontBufferedRenderer<Int>? =
         GLFrontBufferedRenderer(this, engine, glRenderer)
 
     private val predictor = MotionEventPredictor.newInstance(this)
@@ -371,7 +371,8 @@ class CanvasView(
                 if (idx >= 0 && !canceled) addSamples(e, idx, dabs)
                 if (!canceled) strokeBuilder.end(lastPoint, dabs)
                 val seg = StrokeSegment(style!!, dabs, null, begin = false, end = true, cancel = canceled)
-                renderer?.renderFrontBufferedLayer(seg)
+                engine.submit(seg)
+                // commit() re-renders the multi-buffered layer, which drains the end segment.
                 renderer?.commit()
             }
             StrokeMode.PICK -> controller.finishPick(lastPickedColor)
@@ -384,7 +385,9 @@ class CanvasView(
 
     private fun send(dabs: DabBuffer, predicted: DabBuffer?, begin: Boolean, end: Boolean) {
         val st = style ?: return
-        renderer?.renderFrontBufferedLayer(StrokeSegment(st, dabs, predicted, begin, end))
+        if (engine.submit(StrokeSegment(st, dabs, predicted, begin, end))) {
+            renderer?.renderFrontBufferedLayer(FRONT_TOKEN)
+        }
     }
 
     private fun addSamples(e: MotionEvent, idx: Int, out: DabBuffer) {
@@ -496,5 +499,6 @@ class CanvasView(
         const val MIN_SCALE = 0.05f
         const val MAX_SCALE = 64f
         const val PALM_GUARD_MS = 400L
+        private const val FRONT_TOKEN = 0
     }
 }

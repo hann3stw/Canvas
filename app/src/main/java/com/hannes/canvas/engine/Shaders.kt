@@ -31,6 +31,7 @@ in vec2 vDoc;
 uniform sampler2D uDst;
 uniform sampler2D uLayer;
 uniform sampler2D uStroke;
+uniform sampler2D uPred;
 uniform vec2 uDocSize;
 uniform float uOpacity;
 uniform int uMode;
@@ -56,8 +57,9 @@ void main() {
     vec4 d = texture(uDst, uv);
     vec4 s = texture(uLayer, uv);
     if (uStrokeMode != 0) {
-        float k = texture(uStroke, uv).r * uStrokeColor.a;
-        k = clamp(k, 0.0, 1.0);
+        // in-progress stroke plus the predicted tail (same coverage model, no double darkening)
+        float cov = max(texture(uStroke, uv).r, texture(uPred, uv).r);
+        float k = clamp(cov * uStrokeColor.a, 0.0, 1.0);
         if (uStrokeMode == 1) {
             if (uAlphaLock == 1) {
                 s.rgb = uStrokeColor.rgb * k * s.a + s.rgb * (1.0 - k);
