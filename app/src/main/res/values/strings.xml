@@ -335,4 +335,17 @@
     <string name="feedback_selection_cleared">Selection deleted</string>
     <string name="feedback_selection_copied">Copied to a new layer</string>
     <string name="feedback_selection_cut">Cut to a new layer</string>
+    <string name="tool_transform">Transform</string>
+    <string name="transform_free">Free</string>
+    <string name="transform_distort">Distort</string>
+    <string name="transform_warp">Warp</string>
+    <string name="transform_uniform">Proportional</string>
+    <string name="transform_flip_h">Flip ↔</string>
+    <string name="transform_flip_v">Flip ↕</string>
+    <string name="transform_rotate_90">90°</string>
+    <string name="transform_reset">Reset</string>
+    <string name="transform_cancel">Cancel</string>
+    <string name="transform_done">Done</string>
+    <string name="feedback_nothing_to_transform">Nothing to transform on this layer</string>
+    <string name="feedback_transform_canceled">Transform canceled</string>
 </resources>

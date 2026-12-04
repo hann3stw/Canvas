@@ -300,6 +300,30 @@ void main() {
 }
 """
 
+    /** Transform: the floating content drawn on a deformed mesh (position = document px, uv into the content). */
+    const val TRANSFORM_VS = """#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uMvp;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = uMvp * vec4(aPos, 0.0, 1.0);
+}
+"""
+
+    const val TRANSFORM_FS = """#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc;
+uniform int uMaskMode; // 1: the source is a selection mask (R8)
+out vec4 o;
+void main() {
+    vec4 c = texture(uSrc, vUv);
+    o = uMaskMode == 1 ? vec4(c.r) : c;
+}
+"""
+
     /** Instanced dab quads. */
     const val DAB_VS = """#version 300 es
 layout(location = 0) in vec2 aPos;

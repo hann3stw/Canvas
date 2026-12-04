@@ -33,8 +33,20 @@ import com.hannes.canvas.engine.CanvasEngine
 import com.hannes.canvas.engine.LayerProps
 import com.hannes.canvas.engine.LayersState
 import com.hannes.canvas.engine.SelectOp
+import com.hannes.canvas.engine.TransformMode
 
-enum class Tool { BRUSH, ERASER, SMUDGE, FILL, SELECT }
+enum class Tool { BRUSH, ERASER, SMUDGE, FILL, SELECT, TRANSFORM }
+
+enum class TransformAction { FLIP_H, FLIP_V, ROTATE_90, RESET }
+
+/** Transform box as drawn over the canvas (view px). */
+data class TransformOverlay(
+    val outline: List<androidx.compose.ui.geometry.Offset>,
+    val grid: List<List<androidx.compose.ui.geometry.Offset>>,
+    val handles: List<androidx.compose.ui.geometry.Offset>,
+    val rotate: androidx.compose.ui.geometry.Offset?,
+    val rotateFrom: androidx.compose.ui.geometry.Offset?,
+)
 
 /** Kinds of the selection tool. */
 enum class SelectShape { LASSO, RECT, ELLIPSE, WAND, PAINT, MOVE }
@@ -61,6 +73,11 @@ interface CanvasBridge {
     fun fillAtView(x: Float, y: Float)
     /** Runs a layer operation on the GL thread and redraws. */
     fun layers(op: CanvasEngine.() -> Unit)
+    fun beginTransform()
+    fun commitTransform()
+    fun cancelTransform()
+    fun transformAction(a: TransformAction)
+    fun refreshTransformOverlay()
 }
 
 /**
@@ -92,6 +109,7 @@ class CanvasController(
     fun brushFor(tool: Tool): Brush = when (tool) {
         Tool.BRUSH, Tool.FILL -> _brush.value
         Tool.SELECT -> BuiltinBrushes.hardEraser
+        Tool.TRANSFORM -> _brush.value
         Tool.ERASER -> _eraserBrush.value
         Tool.SMUDGE -> _smudgeBrush.value
     }
@@ -188,6 +206,18 @@ class CanvasController(
         show(if (cut) R.string.feedback_selection_cut else R.string.feedback_selection_copied)
     }
 
+    // transform state (declared before init: restoreState reads it)
+    private var toolBeforeTransform = Tool.BRUSH
+    private val _transformActive = MutableStateFlow(false)
+    val transformActive: StateFlow<Boolean> = _transformActive.asStateFlow()
+    private val _transformMode = MutableStateFlow(TransformMode.FREE)
+    val transformMode: StateFlow<TransformMode> = _transformMode.asStateFlow()
+    /** Corner handles keep the proportions (free mode). */
+    private val _transformUniform = MutableStateFlow(true)
+    val transformUniform: StateFlow<Boolean> = _transformUniform.asStateFlow()
+    private val _transformOverlay = MutableStateFlow<TransformOverlay?>(null)
+    val transformOverlay: StateFlow<TransformOverlay?> = _transformOverlay.asStateFlow()
+
     /** Last used tab of the color panel. */
     var colorTab: Int = 0
         set(v) { field = v; scheduleSave() }
@@ -261,15 +291,52 @@ class CanvasController(
     }
 
     fun setTool(t: Tool) {
+        val cur = _tool.value
+        if (cur == Tool.TRANSFORM && t != Tool.TRANSFORM) bridge?.commitTransform()
         _tool.value = t
         loadSliders()
         scheduleSave()
+        if (t == Tool.TRANSFORM && cur != Tool.TRANSFORM) {
+            toolBeforeTransform = cur
+            bridge?.beginTransform()
+        }
+    }
+
+    // ------------------------------------------------------------ transform
+
+
+    fun onTransformActive(on: Boolean) { _transformActive.value = on }
+
+    fun onTransformFailed() {
+        _tool.value = toolBeforeTransform
+        loadSliders()
+        show(R.string.feedback_nothing_to_transform)
+    }
+
+    fun setTransformMode(m: TransformMode) {
+        _transformMode.value = m
+        scheduleSave()
+        bridge?.refreshTransformOverlay()
+    }
+
+    fun setTransformUniform(on: Boolean) { _transformUniform.value = on; scheduleSave() }
+
+    fun setTransformOverlay(o: TransformOverlay?) { _transformOverlay.value = o }
+
+    fun transformAction(a: TransformAction) = bridge?.transformAction(a)
+
+    /** Applies the transform and goes back to the previous tool. */
+    fun doneTransform() = setTool(toolBeforeTransform)
+
+    fun cancelTransform() {
+        bridge?.cancelTransform()
+        setTool(toolBeforeTransform)
     }
 
     fun selectBrush(b: Brush) {
         when (_tool.value) {
             Tool.BRUSH, Tool.FILL -> _brush.value = b
-            Tool.SELECT -> return
+            Tool.SELECT, Tool.TRANSFORM -> return
             Tool.ERASER -> _eraserBrush.value = b
             Tool.SMUDGE -> _smudgeBrush.value = b
         }
@@ -367,6 +434,8 @@ class CanvasController(
             .putString("select_shape", _selectShape.value.name)
             .putString("select_op", _selectOp.value.name)
             .putInt("feather_radius", featherRadius)
+            .putString("transform_mode", _transformMode.value.name)
+            .putBoolean("transform_uniform", _transformUniform.value)
             .apply()
     }
 
@@ -376,6 +445,10 @@ class CanvasController(
         library.byId(prefs.getString("smudge", null))?.let { _smudgeBrush.value = it }
         _paper.value = PaperType.of(prefs.getString("paper", null))
         _tool.value = runCatching { Tool.valueOf(prefs.getString("tool", "BRUSH")!!) }.getOrDefault(Tool.BRUSH)
+        if (_tool.value == Tool.TRANSFORM) _tool.value = Tool.BRUSH
+        _transformMode.value = runCatching { TransformMode.valueOf(prefs.getString("transform_mode", "FREE")!!) }
+            .getOrDefault(TransformMode.FREE)
+        _transformUniform.value = prefs.getBoolean("transform_uniform", true)
         decodeMap(prefs.getString("sizes", null), sizes)
         decodeMap(prefs.getString("opacities", null), opacities)
         if (prefs.contains("color")) _color.value = prefs.getInt("color", _color.value)
@@ -434,7 +507,10 @@ class CanvasController(
         _thumbnails.value = _thumbnails.value + (id to bmp.asImageBitmap())
     }
 
-    fun setLayersPanelOpen(open: Boolean) = bridge?.layers { setThumbnailsWanted(open) }
+    fun setLayersPanelOpen(open: Boolean) {
+        if (open && _tool.value == Tool.TRANSFORM) doneTransform()
+        bridge?.layers { setThumbnailsWanted(open) }
+    }
 
     fun addLayer() {
         val s = _layers.value ?: return
@@ -551,6 +627,11 @@ class CanvasController(
     // ------------------------------------------------------------ actions
 
     fun undo() {
+        if (_tool.value == Tool.TRANSFORM && _transformActive.value) {
+            cancelTransform()
+            show(R.string.feedback_transform_canceled)
+            return
+        }
         if (_canUndo.value) {
             bridge?.undo(); show(R.string.feedback_undo)
         } else show(R.string.feedback_nothing_to_undo)

@@ -72,6 +72,8 @@ interface EngineListener {
     fun onLayersChanged(state: LayersState)
     fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap)
     fun onSelectionChanged(active: Boolean)
+    /** A transform started on the given source rect (left, top, right, bottom), or null if there is nothing to transform. */
+    fun onTransformStarted(rect: IntArray?)
 }
 
 /**
@@ -116,6 +118,7 @@ class CanvasEngine(
     private var progDab = 0
     private var progMix = 0
     private var progSelBake = 0
+    private var progTransform = 0
     /** Float render targets available (stroke coverage, paint reservoir). */
     private var floatTargets = false
     /** Paint reservoir of color mixing brushes: even / odd dab texels (ping-pong). */
@@ -184,6 +187,7 @@ class CanvasEngine(
         progDab = Gl.program(Shaders.DAB_VS, Shaders.DAB_FS)
         progMix = Gl.program(Shaders.RECT_VS, Shaders.MIX_FS)
         progSelBake = Gl.program(Shaders.RECT_VS, Shaders.SEL_BAKE_FS)
+        progTransform = Gl.program(Shaders.TRANSFORM_VS, Shaders.TRANSFORM_FS)
         Matrix.orthoM(mixProj, 0, 0f, MIX_RES_SIZE.toFloat(), 0f, 1f, -1f, 1f)
 
         val bufs = IntArray(2)
@@ -345,7 +349,7 @@ class CanvasEngine(
         GLES30.glUniform1i(loc(progDisplay, "uSelStroke"), selStroke)
         bindTex(2, stroke.texture, progDisplay, "uSelCov")
         bindTex(3, pred.texture, progDisplay, "uSelPred")
-        val showSel = selActive && selTarget != null
+        val showSel = selActive && selTarget != null && transform == null
         GLES30.glUniform1i(loc(progDisplay, "uHasSel"), if (showSel) 1 else 0)
         bindTex(1, selTarget?.texture ?: 0, progDisplay, "uSel")
         GLES30.glUniform2f(loc(progDisplay, "uSelOffset"), selOffsetX, selOffsetY)
@@ -362,7 +366,7 @@ class CanvasEngine(
         val doc = document ?: return
         if (seg.begin) {
             if (strokeActive) bakeStroke() // safety: never lose a previous stroke
-            strokeActive = doc.current != null
+            strokeActive = doc.current != null && transform == null
             pullDir[0] = 0f; pullDir[1] = 0f
             mixIndex = -1
             strokeStyle = seg.style
@@ -809,10 +813,10 @@ class CanvasEngine(
             if (!layer.visible) continue
             if (clipBase != null && !clipBase.visible) continue
             dst.bind()
-            bindTex(8, clipBase?.target?.texture ?: 0, progComposite, "uClipBase")
+            bindTex(8, clipBase?.let { texOf(it) } ?: 0, progComposite, "uClipBase")
             GLES30.glUniform1i(loc(progComposite, "uClip"), if (clipBase != null) 1 else 0)
             bindTex(0, src.texture, progComposite, "uDst")
-            bindTex(1, layer.target.texture, progComposite, "uLayer")
+            bindTex(1, texOf(layer), progComposite, "uLayer")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
             GLES30.glUniform1i(loc(progComposite, "uMode"), layer.blendMode.glId)
             val withStroke = strokeActive && style != null && !style.direct && style.select == 0 &&
@@ -894,7 +898,7 @@ class CanvasEngine(
     // ------------------------------------------------------------ editing ops
 
     fun performUndo(): Boolean {
-        if (strokeActive) return false
+        if (strokeActive || transform != null) return false
         val e = undo.popUndo() ?: return false
         e.undo(this)
         compositeRegion(e.dirty ?: IRect(0, 0, docWidth, docHeight))
@@ -904,7 +908,7 @@ class CanvasEngine(
     }
 
     fun performRedo(): Boolean {
-        if (strokeActive) return false
+        if (strokeActive || transform != null) return false
         val e = undo.popRedo() ?: return false
         e.redo(this)
         compositeRegion(e.dirty ?: IRect(0, 0, docWidth, docHeight))
@@ -1167,7 +1171,7 @@ class CanvasEngine(
     fun fill(x: Float, y: Float, color: Int, tolerance: Float, expand: Int, gap: Int, allLayers: Boolean): Boolean {
         val doc = document ?: return false
         val layer = doc.current ?: return false
-        if (strokeActive || !layer.visible) return false
+        if (strokeActive || transform != null || !layer.visible) return false
         val ix = x.toInt()
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
@@ -1251,7 +1255,7 @@ class CanvasEngine(
 
     /** Changes the selection as one undo step; [area] is the region [change] may modify. */
     private fun editSelection(area: IRect, change: (ByteArray) -> Unit) {
-        if (strokeActive) return
+        if (strokeActive || transform != null) return
         val r = area.copy()
         r.clip(docWidth, docHeight)
         if (r.isEmpty) return
@@ -1407,6 +1411,254 @@ class CanvasEngine(
         return true
     }
 
+    // ------------------------------------------------------------ transform
+
+    /** A transform in progress: the content floats above the rest of the layer until it is committed. */
+    private class TransformSession(
+        val layerId: Long,
+        val src: IRect,
+        /** The floating content (src size, mipmapped). */
+        val content: RenderTarget,
+        /** The layer as it is shown: rest + transformed content. */
+        val preview: RenderTarget,
+        /** The whole layer before the transform (undo / cancel). */
+        val before: PatchData,
+        val hadSelection: Boolean,
+    ) {
+        val shown = IRect()
+    }
+
+    private var transform: TransformSession? = null
+    private var meshVbo = 0
+    private var meshIbo = 0
+    private var meshVao = 0
+    private var meshVerts = Gl.floatBuffer(0)
+
+    val transforming: Boolean get() = transform != null
+
+    private fun texOf(layer: Layer): Int {
+        val t = transform
+        return if (t != null && t.layerId == layer.id) t.preview.texture else layer.target.texture
+    }
+
+    /**
+     * Lifts the selected pixels (or the whole layer) of the current layer off into a floating
+     * texture. Reports the source rect via [EngineListener.onTransformStarted].
+     */
+    fun beginTransform() {
+        val doc = document ?: return
+        val layer = doc.current
+        if (layer == null || strokeActive || transform != null) {
+            main.post { listener.onTransformStarted(null) }
+            return
+        }
+        val full = readRegion(layer.target, fullRect)
+        val b = (if (selActive) SelectionMask.bounds(maskArray(), docWidth, docHeight) else alphaBounds(full))
+        if (b == null) {
+            main.post { listener.onTransformStarted(null) }
+            return
+        }
+        // a transparent border keeps the edges smooth when the content is rotated
+        b.left -= 2; b.top -= 2; b.right += 2; b.bottom += 2
+        b.clip(docWidth, docHeight)
+        val px = ByteArray(b.width * b.height * 4)
+        for (y in 0 until b.height) {
+            System.arraycopy(full, ((b.top + y) * docWidth + b.left) * 4, px, y * b.width * 4, b.width * 4)
+        }
+        val float = px.copyOf()
+        val rest = ByteArray(px.size)
+        if (selActive) {
+            SelectionMask.limit(ByteArray(px.size), float, maskArray(), docWidth, b)
+            SelectionMask.limit(px, rest, maskArray(), docWidth, b)
+        }
+        val content = RenderTarget(b.width, b.height)
+        writeRegion(content, IRect(0, 0, b.width, b.height), float)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, content.texture)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        writeRegion(layer.target, b, rest)
+        val preview = RenderTarget(docWidth, docHeight)
+        blit(layer.target, preview, fullRect)
+        val s = TransformSession(layer.id, b, content, preview, PatchData.of(full), selActive)
+        transform = s
+        drawTransformed(s, identityMesh(b))
+        compositeRegion(b)
+        val r = intArrayOf(b.left, b.top, b.right, b.bottom)
+        main.post { listener.onTransformStarted(r) }
+    }
+
+    private fun identityMesh(b: IRect): FloatArray {
+        val t = TransformState(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
+        return t.mesh(MESH_N)
+    }
+
+    /** New geometry: [mesh] = (MESH_N + 1)^2 vertex positions (document px), see [TransformState.mesh]. */
+    fun setTransformMesh(mesh: FloatArray) {
+        val s = transform ?: return
+        val old = s.shown.copy()
+        drawTransformed(s, mesh)
+        old.union(s.shown)
+        compositeRegion(old)
+    }
+
+    private fun meshBounds(mesh: FloatArray): IRect {
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (i in 0 until mesh.size / 2) {
+            val x = mesh[i * 2]; val y = mesh[i * 2 + 1]
+            if (x < l) l = x
+            if (x > r) r = x
+            if (y < t) t = y
+            if (y > b) b = y
+        }
+        val out = IRect(floor(l).toInt() - 2, floor(t).toInt() - 2, ceil(r).toInt() + 2, ceil(b).toInt() + 2)
+        out.clip(docWidth, docHeight)
+        return out
+    }
+
+    /** Preview = rest of the layer + content drawn on the mesh (only the changed area is redrawn). */
+    private fun drawTransformed(s: TransformSession, mesh: FloatArray) {
+        val layer = document?.layerById(s.layerId) ?: return
+        val nb = meshBounds(mesh)
+        val dirty = s.shown.copy()
+        dirty.union(nb)
+        if (!dirty.isEmpty) blit(layer.target, s.preview, dirty)
+        s.preview.bind()
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        drawMesh(s.content.texture, mesh, maskMode = false)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        s.shown.left = nb.left; s.shown.top = nb.top; s.shown.right = nb.right; s.shown.bottom = nb.bottom
+    }
+
+    private fun drawMesh(tex: Int, mesh: FloatArray, maskMode: Boolean) {
+        val n = MESH_N
+        if (meshVao == 0) {
+            val bufs = IntArray(2)
+            GLES30.glGenBuffers(2, bufs, 0)
+            meshVbo = bufs[0]; meshIbo = bufs[1]
+            val idx = java.nio.ShortBuffer.allocate(n * n * 6)
+            for (j in 0 until n) for (i in 0 until n) {
+                val a = (j * (n + 1) + i).toShort()
+                val b = (a + 1).toShort()
+                val c = (a + n + 1).toShort()
+                val d = (c + 1).toShort()
+                idx.put(a); idx.put(b); idx.put(c); idx.put(b); idx.put(d); idx.put(c)
+            }
+            val ib = ByteBuffer.allocateDirect(n * n * 6 * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
+            idx.position(0); ib.put(idx); ib.position(0)
+            val vaos = IntArray(1)
+            GLES30.glGenVertexArrays(1, vaos, 0)
+            meshVao = vaos[0]
+            GLES30.glBindVertexArray(meshVao)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, meshIbo)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, n * n * 6 * 2, ib, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshVbo)
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 16, 0)
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 16, 8)
+            GLES30.glBindVertexArray(0)
+            meshVerts = Gl.floatBuffer((n + 1) * (n + 1) * 4)
+        }
+        meshVerts.clear()
+        for (j in 0..n) for (i in 0..n) {
+            val k = (j * (n + 1) + i) * 2
+            meshVerts.put(mesh[k]); meshVerts.put(mesh[k + 1])
+            meshVerts.put(i.toFloat() / n); meshVerts.put(j.toFloat() / n)
+        }
+        meshVerts.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, (n + 1) * (n + 1) * 16, meshVerts, GLES30.GL_STREAM_DRAW)
+        GLES30.glUseProgram(progTransform)
+        GLES30.glUniformMatrix4fv(loc(progTransform, "uMvp"), 1, false, docProj, 0)
+        GLES30.glUniform1i(loc(progTransform, "uMaskMode"), if (maskMode) 1 else 0)
+        bindTex(0, tex, progTransform, "uSrc")
+        GLES30.glBindVertexArray(meshVao)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, n * n * 6, GLES30.GL_UNSIGNED_SHORT, 0)
+        GLES30.glBindVertexArray(0)
+        unbindTextures(1)
+    }
+
+    /** Applies the transform to the layer (and the selection) as one undo step. */
+    fun commitTransform(mesh: FloatArray?) {
+        val s = transform ?: return
+        val doc = document ?: return
+        val layer = doc.layerById(s.layerId)
+        if (layer == null) {
+            endTransform(s)
+            return
+        }
+        if (mesh != null) drawTransformed(s, mesh)
+        blit(s.preview, layer.target, fullRect)
+        val entries = ArrayList<UndoEntry>()
+        entries.add(PixelPatch(layer.id, fullRect, s.before))
+        if (s.hadSelection && mesh != null) {
+            val m = maskArray()
+            val oldMask = m.copyOf()
+            // the selection follows the content: draw the mask on the same mesh
+            val b = s.src
+            val maskTex = RenderTarget(b.width, b.height, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE)
+            val buf = ByteBuffer.allocateDirect(b.width * b.height).order(ByteOrder.nativeOrder())
+            for (y in b.top until b.bottom) buf.put(m, y * docWidth + b.left, b.width)
+            buf.position(0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex.texture)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, b.width, b.height, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            compB.bind()
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glClearColor(0f, 0f, 0f, 0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            GLES30.glDisable(GLES30.GL_BLEND)
+            drawMesh(maskTex.texture, mesh, maskMode = true)
+            maskTex.release()
+            val px = readRegion(compB, fullRect)
+            for (i in m.indices) m[i] = px[i * 4]
+            val was = selActive
+            selActive = SelectionMask.bounds(m, docWidth, docHeight) != null
+            entries.add(SelectionPatch(IRect(0, 0, docWidth, docHeight), PatchData.of(oldMask), was))
+            uploadSel(fullRect)
+            publishSelection()
+        }
+        undo.push(if (entries.size == 1) entries[0] else CompoundEntry(entries))
+        endTransform(s)
+        notifyHistory()
+        refreshThumbnail(layer)
+    }
+
+    /** Puts the layer back as it was. */
+    fun cancelTransform() {
+        val s = transform ?: return
+        document?.layerById(s.layerId)?.let { writeRegion(it.target, fullRect, s.before.get(docWidth * docHeight * 4)) }
+        endTransform(s)
+    }
+
+    private fun endTransform(s: TransformSession) {
+        transform = null
+        s.content.release()
+        s.preview.release()
+        compositeAll()
+    }
+
+    private fun alphaBounds(px: ByteArray): IRect? {
+        var minX = docWidth; var minY = docHeight; var maxX = -1; var maxY = -1
+        for (y in 0 until docHeight) {
+            val row = y * docWidth
+            var first = -1
+            for (x in 0 until docWidth) if (px[(row + x) * 4 + 3] != 0.toByte()) { first = x; break }
+            if (first < 0) continue
+            var last = first
+            for (x in docWidth - 1 downTo first) if (px[(row + x) * 4 + 3] != 0.toByte()) { last = x; break }
+            if (first < minX) minX = first
+            if (last > maxX) maxX = last
+            if (y < minY) minY = y
+            maxY = y
+        }
+        return if (maxX < 0) null else IRect(minX, minY, maxX + 1, maxY + 1)
+    }
+
     // ------------------------------------------------------- thumbnails
 
     /** Thumbnails are only rendered while the layers panel is open (readPixels stalls the GPU). */
@@ -1543,6 +1795,8 @@ class CanvasEngine(
     companion object {
         private const val TAG = "CanvasEngine"
         private const val THUMB_SIZE = 160
+        /** Cells per side of the transform mesh. */
+        const val MESH_N = 32
         private const val MODE_COVERAGE = 0
         private const val MODE_COLOR = 1
         private const val MODE_DAB_COLOR = 2

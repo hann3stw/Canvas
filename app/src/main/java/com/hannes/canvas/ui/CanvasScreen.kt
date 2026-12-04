@@ -65,6 +65,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.HighlightAlt
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -92,7 +93,9 @@ fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEdi
         SizePreview(controller, Modifier.align(Alignment.Center))
         LoupeOverlay(controller)
         SelectionDraftOverlay(controller)
+        TransformOverlayView(controller)
         SelectionBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        TransformBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         ColorDropOverlay(controller)
     }
 }
@@ -242,6 +245,9 @@ private fun TopBar(
                     if (tool == Tool.SELECT) selectOpen = true else controller.setTool(Tool.SELECT)
                 }
                 if (selectOpen) SelectionPopup(controller) { selectOpen = false }
+            }
+            BarIcon(Icons.Filled.Transform, stringResource(R.string.tool_transform), selected = tool == Tool.TRANSFORM) {
+                if (tool != Tool.TRANSFORM) controller.setTool(Tool.TRANSFORM)
             }
             Box {
                 BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }

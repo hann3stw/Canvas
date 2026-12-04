@@ -170,7 +170,7 @@ private fun BarAction(icon: ImageVector, label: Int, onClick: () -> Unit) {
 fun SelectionBar(controller: CanvasController, modifier: Modifier) {
     val has by controller.hasSelection.collectAsState()
     val tool by controller.tool.collectAsState()
-    if (!has) return
+    if (!has || tool == Tool.TRANSFORM) return
     var featherOpen by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier,

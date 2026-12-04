@@ -330,4 +330,17 @@
     <string name="feedback_selection_cleared">Auswahl gelöscht</string>
     <string name="feedback_selection_copied">Auf neue Ebene kopiert</string>
     <string name="feedback_selection_cut">Auf neue Ebene ausgeschnitten</string>
+    <string name="tool_transform">Transformieren</string>
+    <string name="transform_free">Frei</string>
+    <string name="transform_distort">Verzerren</string>
+    <string name="transform_warp">Verkrümmen</string>
+    <string name="transform_uniform">Proportional</string>
+    <string name="transform_flip_h">Spiegeln ↔</string>
+    <string name="transform_flip_v">Spiegeln ↕</string>
+    <string name="transform_rotate_90">90°</string>
+    <string name="transform_reset">Zurücksetzen</string>
+    <string name="transform_cancel">Abbrechen</string>
+    <string name="transform_done">Fertig</string>
+    <string name="feedback_nothing_to_transform">Auf dieser Ebene gibt es nichts zu transformieren</string>
+    <string name="feedback_transform_canceled">Transformieren abgebrochen</string>
 </resources>

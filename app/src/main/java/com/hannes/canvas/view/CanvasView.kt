@@ -25,6 +25,10 @@ import com.hannes.canvas.engine.EngineListener
 import com.hannes.canvas.engine.SelectOp
 import com.hannes.canvas.engine.SelectionMask
 import com.hannes.canvas.ui.SelectShape
+import com.hannes.canvas.ui.TransformAction
+import com.hannes.canvas.ui.TransformOverlay
+import com.hannes.canvas.engine.TransformDrag
+import com.hannes.canvas.engine.TransformState
 import androidx.compose.ui.geometry.Offset
 import com.hannes.canvas.engine.StrokeSegment
 import com.hannes.canvas.engine.StrokeStyle
@@ -91,7 +95,7 @@ class CanvasView(
 
     // --------------------------------------------------------- stylus state
 
-    private enum class StrokeMode { NONE, DRAW, PICK, FILL, SELECT_SHAPE, SELECT_MOVE, WAND, IGNORE }
+    private enum class StrokeMode { NONE, DRAW, PICK, FILL, SELECT_SHAPE, SELECT_MOVE, WAND, TRANSFORM, IGNORE }
 
     private var mode = StrokeMode.NONE
     private var stylusPointerId = -1
@@ -130,6 +134,10 @@ class CanvasView(
         ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
         object : FingerGestureDetector.Listener {
             override fun onTransform(panX: Float, panY: Float, scale: Float, rotationDeg: Float, focusX: Float, focusY: Float) {
+                if (fingersOnContent(focusX, focusY)) {
+                    transformByFingers(panX, panY, scale, rotationDeg, focusX, focusY)
+                    return
+                }
                 viewMatrix.postTranslate(panX, panY)
                 val current = currentScale()
                 val s = (current * scale).coerceIn(MIN_SCALE, MAX_SCALE) / current
@@ -138,7 +146,7 @@ class CanvasView(
                 onViewChanged()
             }
 
-            override fun onTransformEnd() = Unit
+            override fun onTransformEnd() { fingerTarget = 0 }
             override fun onTwoFingerTap() = controller.undo()
             override fun onThreeFingerTap() = controller.redo()
             override fun oneFingerPanEnabled() = controller.settings.current.oneFingerPan
@@ -201,6 +209,7 @@ class CanvasView(
         viewMatrix.invert(inverse)
         controller.setViewScale(kotlin.math.hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y]))
         viewRotation = kotlin.math.atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X])
+        if (tState != null) publishTransform()
         requestRedraw()
     }
 
@@ -303,6 +312,17 @@ class CanvasView(
     }
 
     private fun beginStroke(e: MotionEvent, idx: Int, hold: Boolean) {
+        val ts = tState
+        if (ts != null) {
+            // while transforming the pen (also its eraser end) only works the transform box
+            mode = StrokeMode.TRANSFORM
+            val d = toDoc(e.getX(idx), e.getY(idx))
+            tStartX = d[0]; tStartY = d[1]
+            tStart = ts.copy()
+            val sc = currentScale()
+            tDrag = ts.hit(d[0], d[1], HANDLE_PX / sc, controller.transformMode.value, ROTATE_HANDLE_PX / sc)
+            return
+        }
         val s = controller.settings.current
         var tool = controller.tool.value
         mode = StrokeMode.DRAW
@@ -460,6 +480,149 @@ class CanvasView(
         layers { selectWand(x, y, tol, expand, gap, all, op) }
     }
 
+    // ------------------------------------------------------------ transform
+
+    private var tState: TransformState? = null
+    private var tStart: TransformState? = null
+    private var tDrag: TransformDrag = TransformDrag.None
+    private var tStartX = 0f
+    private var tStartY = 0f
+    /** Two-finger gesture: 0 undecided, 1 transforms the content, 2 moves the view. */
+    private var fingerTarget = 0
+    private val pendingMesh = java.util.concurrent.atomic.AtomicReference<FloatArray?>(null)
+
+    override fun beginTransform() {
+        if (tState != null) return
+        renderer?.execute { engine.runGl { beginTransform() } }
+    }
+
+    override fun onTransformStarted(rect: IntArray?) {
+        if (rect == null || controller.tool.value != Tool.TRANSFORM) {
+            if (rect != null) renderer?.execute { engine.runGl { cancelTransform() } }
+            else controller.onTransformFailed()
+            requestRedraw()
+            return
+        }
+        tState = TransformState(rect[0].toFloat(), rect[1].toFloat(), rect[2].toFloat(), rect[3].toFloat())
+        controller.onTransformActive(true)
+        publishTransform()
+        requestRedraw()
+    }
+
+    override fun commitTransform() {
+        val ts = tState ?: return
+        endTransformUi()
+        if (ts.isIdentity) {
+            layers { cancelTransform() }
+            return
+        }
+        val mesh = ts.mesh(CanvasEngine.MESH_N)
+        pendingMesh.set(null)
+        layers { commitTransform(mesh) }
+    }
+
+    override fun cancelTransform() {
+        if (tState == null) return
+        endTransformUi()
+        pendingMesh.set(null)
+        layers { cancelTransform() }
+    }
+
+    private fun endTransformUi() {
+        tState = null
+        tStart = null
+        controller.onTransformActive(false)
+        controller.setTransformOverlay(null)
+    }
+
+    override fun transformAction(a: TransformAction) {
+        val ts = tState ?: return
+        when (a) {
+            TransformAction.FLIP_H -> ts.flipH()
+            TransformAction.FLIP_V -> ts.flipV()
+            TransformAction.ROTATE_90 -> ts.rotate90()
+            TransformAction.RESET -> ts.reset()
+        }
+        transformChanged()
+    }
+
+    private fun fingersOnContent(fx: Float, fy: Float): Boolean {
+        val ts = tState ?: return false
+        if (fingerTarget == 0) {
+            val d = toDoc(fx, fy)
+            fingerTarget = if (ts.contains(d[0], d[1])) 1 else 2
+        }
+        return fingerTarget == 1
+    }
+
+    /** Two fingers on the content: move, scale and rotate it like the view would move. */
+    private fun transformByFingers(panX: Float, panY: Float, scale: Float, rotationDeg: Float, fx: Float, fy: Float) {
+        val ts = tState ?: return
+        val sv = Matrix()
+        sv.postTranslate(panX, panY)
+        sv.postScale(scale, scale, fx, fy)
+        if (rotationDeg != 0f) sv.postRotate(rotationDeg, fx, fy)
+        val t = Matrix(viewMatrix)
+        t.postConcat(sv)
+        t.postConcat(inverse)
+        val v = FloatArray(9)
+        t.getValues(v)
+        ts.applyAffine(v[Matrix.MSCALE_X], v[Matrix.MSKEW_X], v[Matrix.MTRANS_X], v[Matrix.MSKEW_Y], v[Matrix.MSCALE_Y], v[Matrix.MTRANS_Y])
+        transformChanged()
+    }
+
+    private fun transformChanged() {
+        val ts = tState ?: return
+        publishTransform()
+        // only the newest geometry is rendered; older ones are skipped if the GL thread is busy
+        if (pendingMesh.getAndSet(ts.mesh(CanvasEngine.MESH_N)) == null) {
+            renderer?.execute {
+                val m = pendingMesh.getAndSet(null)
+                if (m != null) engine.runGl {
+                    setTransformMesh(m)
+                    renderer?.renderMultiBufferedLayer(emptyList())
+                }
+            }
+        }
+    }
+
+    private fun toView(p: FloatArray): Offset {
+        val q = floatArrayOf(p[0], p[1])
+        viewMatrix.mapPoints(q)
+        return Offset(q[0], q[1])
+    }
+
+    private fun publishTransform() {
+        val ts = tState ?: return
+        val mode = controller.transformMode.value
+        val o = ts.outline(24)
+        viewMatrix.mapPoints(o)
+        val outline = List(o.size / 2) { Offset(o[it * 2], o[it * 2 + 1]) }
+        val grid = ArrayList<List<Offset>>()
+        val handles = ArrayList<Offset>()
+        var rot: Offset? = null
+        var rotFrom: Offset? = null
+        if (mode == com.hannes.canvas.engine.TransformMode.WARP) {
+            for (k in 1..2) {
+                val f = k / 3f
+                grid.add(List(25) { toView(ts.pointAt(it / 24f, f)) })
+                grid.add(List(25) { toView(ts.pointAt(f, it / 24f)) })
+            }
+            for (j in 0 until 4) for (i in 0 until 4) handles.add(toView(ts.warpPoint(i, j)))
+        } else {
+            val uv = listOf(0f to 0f, 1f to 0f, 1f to 1f, 0f to 1f, 0.5f to 0f, 1f to 0.5f, 0.5f to 1f, 0f to 0.5f)
+            for ((u, v) in uv) handles.add(toView(ts.pointAt(u, v)))
+            if (mode == com.hannes.canvas.engine.TransformMode.FREE) {
+                rot = toView(ts.rotateHandle(ROTATE_HANDLE_PX / currentScale()))
+                rotFrom = toView(ts.pointAt(0.5f, 0f))
+            }
+        }
+        controller.setTransformOverlay(TransformOverlay(outline, grid, handles, rot, rotFrom))
+    }
+
+    /** Overlay handles follow a mode change. */
+    override fun refreshTransformOverlay() { if (tState != null) publishTransform() }
+
     /** Marching ants: redraw a few times a second while a selection exists. */
     private var selectionShown = false
     private val antsTick = object : Runnable {
@@ -503,6 +666,13 @@ class CanvasView(
             }
             StrokeMode.PICK -> pick(e.getX(idx), e.getY(idx))
             StrokeMode.SELECT_SHAPE, StrokeMode.SELECT_MOVE -> moveSelect(e, idx)
+            StrokeMode.TRANSFORM -> {
+                val ts = tState ?: return
+                val start = tStart ?: return
+                val d = toDoc(e.getX(idx), e.getY(idx))
+                ts.drag(start, tDrag, controller.transformMode.value, tStartX, tStartY, d[0], d[1], controller.transformUniform.value)
+                transformChanged()
+            }
             else -> Unit
         }
     }
@@ -686,6 +856,9 @@ class CanvasView(
         const val MAX_SCALE = 64f
         const val PALM_GUARD_MS = 400L
         private const val TAP_SLOP_PX = 12f
+        /** Grab radius of transform handles and distance of the rotation handle (view px). */
+        private const val HANDLE_PX = 36f
+        private const val ROTATE_HANDLE_PX = 56f
         private const val FRONT_TOKEN = 0
     }
 }
