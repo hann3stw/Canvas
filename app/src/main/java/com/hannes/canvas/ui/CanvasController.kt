@@ -1,10 +1,18 @@
 package com.hannes.canvas.ui
 
+import android.content.Context
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.StringRes
 import com.hannes.canvas.R
 import com.hannes.canvas.brush.Brush
-import com.hannes.canvas.brush.BrushPresets
+import com.hannes.canvas.brush.BrushLibrary
+import com.hannes.canvas.brush.BuiltinBrushes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.hannes.canvas.settings.PenAction
 import com.hannes.canvas.settings.SettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,22 +43,31 @@ interface CanvasBridge {
 /**
  * UI-thread state of the drawing screen: tools, brush, color, sliders and actions.
  */
-class CanvasController(val settings: SettingsRepository) {
+class CanvasController(
+    context: Context,
+    val settings: SettingsRepository,
+    val library: BrushLibrary,
+) {
     var bridge: CanvasBridge? = null
+
+    private val prefs = context.getSharedPreferences("tool_state", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val saveRunnable = Runnable { saveState() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _tool = MutableStateFlow(Tool.BRUSH)
     val tool: StateFlow<Tool> = _tool.asStateFlow()
 
-    private val _brush = MutableStateFlow(BrushPresets.pen)
+    private val _brush = MutableStateFlow(library.byId(BuiltinBrushes.DEFAULT_BRUSH) ?: BuiltinBrushes.ink)
     val brush: StateFlow<Brush> = _brush.asStateFlow()
-    private val _eraserBrush = MutableStateFlow(BrushPresets.hardEraser)
+    private val _eraserBrush = MutableStateFlow(library.byId(BuiltinBrushes.DEFAULT_ERASER) ?: BuiltinBrushes.hardEraser)
     val eraserBrush: StateFlow<Brush> = _eraserBrush.asStateFlow()
 
     /** Size (px) and opacity per tool+brush, like Procreate remembers them. */
     private val sizes = HashMap<String, Float>()
     private val opacities = HashMap<String, Float>()
 
-    private val _size = MutableStateFlow(BrushPresets.pen.defaultSize)
+    private val _size = MutableStateFlow(BuiltinBrushes.ink.defaultSize)
     val size: StateFlow<Float> = _size.asStateFlow()
     private val _opacity = MutableStateFlow(1f)
     val opacity: StateFlow<Float> = _opacity.asStateFlow()
@@ -88,28 +105,51 @@ class CanvasController(val settings: SettingsRepository) {
     val viewScale: StateFlow<Float> = _viewScale.asStateFlow()
     fun setViewScale(s: Float) { _viewScale.value = s }
 
-    var favorites: List<String> = BrushPresets.paintBrushes.map { it.id }
-
     val currentBrush: Brush get() = if (_tool.value == Tool.ERASER) _eraserBrush.value else _brush.value
+
+    init {
+        restoreState()
+        // Follow edits in the brush library (editor, reset, delete).
+        scope.launch {
+            library.brushes.collect {
+                _brush.value = library.byId(_brush.value.id)
+                    ?: library.byId(BuiltinBrushes.DEFAULT_BRUSH) ?: BuiltinBrushes.ink
+                _eraserBrush.value = library.byId(_eraserBrush.value.id)
+                    ?: library.byId(BuiltinBrushes.DEFAULT_ERASER) ?: BuiltinBrushes.hardEraser
+                loadSliders()
+            }
+        }
+    }
 
     private fun key(tool: Tool, b: Brush) = "${tool.name}:${b.id}"
 
+    /** Size the given tool would draw with right now (also for the hold-to-erase shortcut). */
+    fun sizeFor(tool: Tool): Float {
+        val b = if (tool == Tool.ERASER) _eraserBrush.value else _brush.value
+        return (sizes[key(tool, b)] ?: b.defaultSize).coerceIn(b.minSize, b.maxSize)
+    }
+
+    fun opacityFor(tool: Tool): Float {
+        val b = if (tool == Tool.ERASER) _eraserBrush.value else _brush.value
+        return opacities[key(tool, b)] ?: b.defaultOpacity
+    }
+
     private fun loadSliders() {
-        val b = currentBrush
-        val k = key(_tool.value, b)
-        _size.value = sizes[k] ?: b.defaultSize
-        _opacity.value = opacities[k] ?: b.defaultOpacity
+        _size.value = sizeFor(_tool.value)
+        _opacity.value = opacityFor(_tool.value)
     }
 
     fun setTool(t: Tool) {
         _tool.value = t
         loadSliders()
+        scheduleSave()
     }
 
     fun selectBrush(b: Brush) {
         if (_tool.value == Tool.ERASER) _eraserBrush.value = b else _brush.value = b
         _smoothingOverride.value = null
         loadSliders()
+        scheduleSave()
     }
 
     fun setSize(px: Float) {
@@ -117,6 +157,7 @@ class CanvasController(val settings: SettingsRepository) {
         val v = px.coerceIn(b.minSize, b.maxSize)
         _size.value = v
         sizes[key(_tool.value, b)] = v
+        scheduleSave()
     }
 
     /** Slider position 0..1 <-> size with a quadratic response for fine control of small sizes. */
@@ -133,6 +174,7 @@ class CanvasController(val settings: SettingsRepository) {
     fun setOpacity(v: Float) {
         _opacity.value = v.coerceIn(0.01f, 1f)
         opacities[key(_tool.value, currentBrush)] = _opacity.value
+        scheduleSave()
     }
 
     fun setSmoothing(v: Float) { _smoothingOverride.value = v }
@@ -144,10 +186,76 @@ class CanvasController(val settings: SettingsRepository) {
         if (opaque != _color.value) previousColor = _color.value
         _color.value = opaque
         if (remember) rememberColor(opaque)
+        scheduleSave()
     }
 
     private fun rememberColor(c: Int) {
         _recentColors.value = (listOf(c) + _recentColors.value.filter { it != c }).take(12)
+        scheduleSave()
+    }
+
+    // ------------------------------------------------------- persistence
+
+    private fun scheduleSave() {
+        main.removeCallbacks(saveRunnable)
+        main.postDelayed(saveRunnable, 600)
+    }
+
+    private fun encodeMap(m: Map<String, Float>) = m.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    private fun decodeMap(s: String?, into: HashMap<String, Float>) {
+        s?.split(';')?.forEach { e ->
+            val i = e.lastIndexOf('=')
+            if (i > 0) e.substring(i + 1).toFloatOrNull()?.let { into[e.substring(0, i)] = it }
+        }
+    }
+
+    private fun saveState() {
+        prefs.edit()
+            .putString("tool", _tool.value.name)
+            .putString("brush", _brush.value.id)
+            .putString("eraser", _eraserBrush.value.id)
+            .putString("sizes", encodeMap(sizes))
+            .putString("opacities", encodeMap(opacities))
+            .putInt("color", _color.value)
+            .putInt("previous_color", previousColor)
+            .putString("recent", _recentColors.value.joinToString(","))
+            .apply()
+    }
+
+    private fun restoreState() {
+        library.byId(prefs.getString("brush", null))?.let { _brush.value = it }
+        library.byId(prefs.getString("eraser", null))?.let { _eraserBrush.value = it }
+        _tool.value = runCatching { Tool.valueOf(prefs.getString("tool", "BRUSH")!!) }.getOrDefault(Tool.BRUSH)
+        decodeMap(prefs.getString("sizes", null), sizes)
+        decodeMap(prefs.getString("opacities", null), opacities)
+        if (prefs.contains("color")) _color.value = prefs.getInt("color", _color.value)
+        previousColor = prefs.getInt("previous_color", previousColor)
+        _recentColors.value = prefs.getString("recent", "")!!.split(',').mapNotNull { it.toIntOrNull() }
+        loadSliders()
+    }
+
+    // ------------------------------------------------------- library actions
+
+    fun duplicateBrush(b: Brush, newName: String): Brush {
+        val copy = library.duplicate(b, newName)
+        show(R.string.feedback_brush_duplicated, arg = newName)
+        return copy
+    }
+
+    fun deleteBrush(id: String) {
+        library.delete(id)
+        show(R.string.feedback_brush_deleted)
+    }
+
+    fun resetBrush(id: String) {
+        library.reset(id)
+        // Forget the remembered slider values so the defaults apply again.
+        sizes.keys.removeAll { it.endsWith(":$id") }
+        opacities.keys.removeAll { it.endsWith(":$id") }
+        loadSliders()
+        scheduleSave()
+        show(R.string.feedback_brush_reset)
     }
 
     fun onHistoryChanged(u: Boolean, r: Boolean) {
@@ -175,17 +283,21 @@ class CanvasController(val settings: SettingsRepository) {
     }
 
     fun nextFavoriteBrush() {
-        val favs = favorites.mapNotNull { BrushPresets.byId(it) }
-        if (favs.isEmpty()) return
-        if (_tool.value == Tool.ERASER) {
-            setTool(Tool.BRUSH)
-        } else {
-            val i = favs.indexOfFirst { it.id == _brush.value.id }
-            selectBrush(favs[(i + 1) % favs.size])
+        val favs = library.favorites.value.mapNotNull { library.byId(it) }
+        if (favs.isEmpty()) {
+            show(R.string.error_no_favorites)
+            return
         }
-        val b = _brush.value
-        b.nameRes?.let { show(R.string.feedback_brush, argRes = it) }
-            ?: show(R.string.feedback_brush, arg = b.name)
+        if (_tool.value == Tool.ERASER) setTool(Tool.BRUSH)
+        val i = favs.indexOfFirst { it.id == _brush.value.id }
+        selectBrush(favs[(i + 1) % favs.size])
+        showBrush(_brush.value)
+    }
+
+    private fun showBrush(b: Brush) {
+        val res = b.nameRes
+        if (b.name.isEmpty() && res != null) show(R.string.feedback_brush, argRes = res)
+        else show(R.string.feedback_brush, arg = b.name.ifEmpty { b.id })
     }
 
     fun swapColor() {

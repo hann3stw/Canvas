@@ -22,11 +22,90 @@
     <string name="language_german" translatable="false">Deutsch</string>
 
     <!-- Brushes -->
-    <string name="brush_ink_pen">Ink Pen</string>
-    <string name="brush_soft">Soft Brush</string>
+    <string name="brush_pencil">Pencil</string>
+    <string name="brush_fineliner">Fineliner</string>
+    <string name="brush_ink">Ink</string>
+    <string name="brush_marker">Marker</string>
     <string name="brush_airbrush">Airbrush</string>
+    <string name="brush_watercolor">Watercolor</string>
+    <string name="brush_chalk">Chalk</string>
+    <string name="brush_charcoal">Charcoal</string>
     <string name="brush_hard_eraser">Hard Eraser</string>
     <string name="brush_soft_eraser">Soft Eraser</string>
+    <string name="brush_copy_name">%1$s copy</string>
+
+    <!-- Brush library -->
+    <string name="brushes_all">All</string>
+    <string name="brushes_favorites">Favorites</string>
+    <string name="favorites_hint">The single click on the pen button cycles through your favorites in this order.</string>
+    <string name="no_favorites">No favorites yet. Tap the star next to a brush.</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="brush_more">More</string>
+    <string name="brush_edit">Edit</string>
+    <string name="brush_duplicate">Duplicate</string>
+    <string name="brush_rename">Rename</string>
+    <string name="brush_delete">Delete</string>
+    <string name="brush_reset">Reset to default</string>
+    <string name="brush_delete_confirm">Delete “%1$s”? This cannot be undone.</string>
+    <string name="brush_name">Name</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="feedback_brush_duplicated">Duplicated: %1$s</string>
+    <string name="feedback_brush_deleted">Brush deleted</string>
+    <string name="feedback_brush_reset">Brush reset</string>
+    <string name="feedback_texture_imported">Image imported</string>
+    <string name="error_texture_import">The image could not be imported</string>
+    <string name="error_no_favorites">No favorite brushes – mark some with the star</string>
+
+    <!-- Brush editor -->
+    <string name="editor_title">Brush editor</string>
+    <string name="editor_preview">Preview</string>
+    <string name="tab_stroke">Stroke</string>
+    <string name="tab_shape">Shape</string>
+    <string name="tab_grain">Grain</string>
+    <string name="tab_dynamics">Dynamics</string>
+    <string name="tab_properties">Properties</string>
+    <string name="param_spacing">Spacing</string>
+    <string name="param_scatter">Scatter</string>
+    <string name="param_smoothing">Stabilization</string>
+    <string name="param_flow">Flow</string>
+    <string name="param_build_up">Build-up</string>
+    <string name="param_build_up_desc">Overlapping dabs add up (airbrush, watercolor). Off: a stroke never gets darker than its opacity.</string>
+    <string name="param_shape_source">Shape source</string>
+    <string name="param_hardness">Hardness</string>
+    <string name="param_roundness">Roundness</string>
+    <string name="param_angle">Angle</string>
+    <string name="param_rotation">Rotation</string>
+    <string name="param_rotation_jitter">Rotation jitter</string>
+    <string name="rotation_fixed">Fixed</string>
+    <string name="rotation_direction">Follow stroke</string>
+    <string name="rotation_pen">Follow pen</string>
+    <string name="param_grain_source">Grain source</string>
+    <string name="grain_none">None</string>
+    <string name="param_grain_scale">Scale</string>
+    <string name="param_grain_depth">Depth</string>
+    <string name="param_grain_mode">Grain behavior</string>
+    <string name="grain_texturized">Texturized (fixed on canvas)</string>
+    <string name="grain_moving">Moving (with every dab)</string>
+    <string name="param_pressure_size">Pressure → size</string>
+    <string name="param_pressure_opacity">Pressure → opacity</string>
+    <string name="param_tilt_size">Tilt → size</string>
+    <string name="param_tilt_opacity">Tilt → opacity</string>
+    <string name="param_size_jitter">Size jitter</string>
+    <string name="param_opacity_jitter">Opacity jitter</string>
+    <string name="param_min_size">Minimum size</string>
+    <string name="param_max_size">Maximum size</string>
+    <string name="param_default_size">Default size</string>
+    <string name="param_default_opacity">Default opacity</string>
+    <string name="import_image">Import image</string>
+    <string name="import_shape_hint">Light shapes on a dark background or dark shapes on white both work.</string>
+    <string name="shape_round">Round</string>
+    <string name="value_percent">%1$d %%</string>
+    <string name="value_degrees">%1$d°</string>
 
     <!-- Blend modes -->
     <string name="blend_normal">Normal</string>

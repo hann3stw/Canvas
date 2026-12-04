@@ -320,15 +320,14 @@ class CanvasView(
             }
             StrokeMode.DRAW -> {
                 val brush = if (tool == Tool.ERASER) controller.eraserBrush.value else controller.brush.value
-                val size = if (tool == controller.tool.value) controller.size.value else brush.defaultSize
-                val opacity = if (tool == controller.tool.value) controller.opacity.value else brush.defaultOpacity
+                val size = if (tool == controller.tool.value) controller.size.value else controller.sizeFor(tool)
+                val opacity = if (tool == controller.tool.value) controller.opacity.value else controller.opacityFor(tool)
                 if (hold && tool == Tool.ERASER) controller.show(R.string.feedback_eraser)
                 style = StrokeStyle(
                     erase = tool == Tool.ERASER,
                     color = controller.color.value,
                     opacity = opacity,
-                    hardness = brush.hardness,
-                    buildUp = brush.buildUp,
+                    brush = brush,
                 )
                 strokeBuilder.begin(brush, size, controller.smoothingOverride.value)
                 predictor.record(e)

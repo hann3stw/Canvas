@@ -1,6 +1,7 @@
 package com.hannes.canvas.brush
 
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -45,41 +46,43 @@ class DabBuffer(initial: Int = 256) {
 /**
  * Converts raw stylus samples into evenly spaced dabs:
  * stabilization (time-based exponential smoothing) -> Catmull-Rom interpolation
- * -> spacing walk with pressure / tilt dynamics.
+ * -> spacing walk with pressure / tilt / jitter dynamics.
  */
 class StrokeBuilder {
     private class State {
         var hasStab = false
-        var sx = 0f; var sy = 0f; var sp = 0f; var st = 0f
+        var sx = 0f; var sy = 0f; var sp = 0f; var st = 0f; var so = 0f
         var lastTime = 0.0
-        val cp = FloatArray(4 * 4) // up to 4 control points: x, y, p, t
+        val cp = FloatArray(4 * CP)
         var cpCount = 0
         var distToNext = 0f
         var rng = 1234567
+        var dir = 0f
 
         fun copyFrom(o: State) {
-            hasStab = o.hasStab; sx = o.sx; sy = o.sy; sp = o.sp; st = o.st
+            hasStab = o.hasStab; sx = o.sx; sy = o.sy; sp = o.sp; st = o.st; so = o.so
             lastTime = o.lastTime
             System.arraycopy(o.cp, 0, cp, 0, cp.size)
-            cpCount = o.cpCount; distToNext = o.distToNext; rng = o.rng
+            cpCount = o.cpCount; distToNext = o.distToNext; rng = o.rng; dir = o.dir
         }
     }
 
-    private var brush: Brush = BrushPresets.pen
+    private var brush: Brush = BuiltinBrushes.ink
     private var baseRadius = 4f
     private var smoothing = 0f
     private val state = State()
     private val saved = State()
     private var out: DabBuffer = DabBuffer()
 
-    fun begin(brush: Brush, sizePx: Float, smoothingOverride: Float? = null) {
+    fun begin(brush: Brush, sizePx: Float, smoothingOverride: Float? = null, seed: Int = 1234567) {
         this.brush = brush
         baseRadius = max(0.5f, sizePx / 2f)
         smoothing = (smoothingOverride ?: brush.smoothing).coerceIn(0f, 1f)
         state.hasStab = false
         state.cpCount = 0
         state.distToNext = 0f
-        state.rng = 1234567
+        state.rng = if (seed == 0) 1 else seed
+        state.dir = 0f
     }
 
     /** Adds a sample; resulting dabs are appended to [dst]. */
@@ -93,7 +96,7 @@ class StrokeBuilder {
         out = dst
         if (last != null && state.hasStab) {
             // Catch up to the real pen position (stabilizer lag).
-            pushControl(last.x, last.y, last.pressure, last.tilt)
+            pushControl(last.x, last.y, last.pressure, last.tilt, last.orientation)
         }
         flushTail()
     }
@@ -105,7 +108,7 @@ class StrokeBuilder {
         out = dst
         for (p in points) stabilizeAndPush(p)
         val last = points.last()
-        pushControl(last.x, last.y, last.pressure, last.tilt)
+        pushControl(last.x, last.y, last.pressure, last.tilt, last.orientation)
         flushTail()
         state.copyFrom(saved)
     }
@@ -114,11 +117,11 @@ class StrokeBuilder {
         val s = state
         if (!s.hasStab) {
             s.hasStab = true
-            s.sx = p.x; s.sy = p.y; s.sp = p.pressure; s.st = p.tilt
+            s.sx = p.x; s.sy = p.y; s.sp = p.pressure; s.st = p.tilt; s.so = p.orientation
             s.lastTime = p.timeMs
-            pushControl(s.sx, s.sy, s.sp, s.st)
+            pushControl(s.sx, s.sy, s.sp, s.st, s.so)
             // First dab right at the pen-down location so taps leave a mark.
-            placeDab(s.sx, s.sy, s.sp, s.st)
+            placeDab(s.sx, s.sy, s.sp, s.st, s.so)
             s.distToNext = spacingAt(s.sp, s.st)
             return
         }
@@ -131,25 +134,26 @@ class StrokeBuilder {
         s.sy += (p.y - s.sy) * k
         s.sp += (p.pressure - s.sp) * kp
         s.st += (p.tilt - s.st) * kp
-        pushControl(s.sx, s.sy, s.sp, s.st)
+        s.so = p.orientation
+        pushControl(s.sx, s.sy, s.sp, s.st, s.so)
     }
 
-    private fun pushControl(x: Float, y: Float, p: Float, t: Float) {
+    private fun pushControl(x: Float, y: Float, p: Float, t: Float, o: Float) {
         val s = state
         if (s.cpCount > 0) {
-            val o = (s.cpCount - 1) * 4
-            if (hypot(x - s.cp[o], y - s.cp[o + 1]) < 0.6f) {
+            val i = (s.cpCount - 1) * CP
+            if (hypot(x - s.cp[i], y - s.cp[i + 1]) < 0.6f) {
                 // Too close: just update pressure / tilt of the last point.
-                s.cp[o + 2] = p; s.cp[o + 3] = t
+                s.cp[i + 2] = p; s.cp[i + 3] = t; s.cp[i + 4] = o
                 return
             }
         }
         if (s.cpCount == 4) {
-            System.arraycopy(s.cp, 4, s.cp, 0, 12)
+            System.arraycopy(s.cp, CP, s.cp, 0, 3 * CP)
             s.cpCount = 3
         }
-        val o = s.cpCount * 4
-        s.cp[o] = x; s.cp[o + 1] = y; s.cp[o + 2] = p; s.cp[o + 3] = t
+        val i = s.cpCount * CP
+        s.cp[i] = x; s.cp[i + 1] = y; s.cp[i + 2] = p; s.cp[i + 3] = t; s.cp[i + 4] = o
         s.cpCount++
         if (s.cpCount >= 3) {
             val n = s.cpCount
@@ -170,29 +174,34 @@ class StrokeBuilder {
         val t2 = t * t
         val t3 = t2 * t
         for (k in 0..1) {
-            val p0 = c[i0 * 4 + k]; val p1 = c[i1 * 4 + k]; val p2 = c[i2 * 4 + k]; val p3 = c[i3 * 4 + k]
+            val p0 = c[i0 * CP + k]; val p1 = c[i1 * CP + k]; val p2 = c[i2 * CP + k]; val p3 = c[i3 * CP + k]
             r[k] = 0.5f * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
                 (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
         }
-        r[2] = c[i1 * 4 + 2] + (c[i2 * 4 + 2] - c[i1 * 4 + 2]) * t
-        r[3] = c[i1 * 4 + 3] + (c[i2 * 4 + 3] - c[i1 * 4 + 3]) * t
+        r[2] = c[i1 * CP + 2] + (c[i2 * CP + 2] - c[i1 * CP + 2]) * t
+        r[3] = c[i1 * CP + 3] + (c[i2 * CP + 3] - c[i1 * CP + 3]) * t
     }
 
     private fun renderSegment(i0: Int, i1: Int, i2: Int, i3: Int) {
         val c = state.cp
-        val len = hypot(c[i2 * 4] - c[i1 * 4], c[i2 * 4 + 1] - c[i1 * 4 + 1])
+        val len = hypot(c[i2 * CP] - c[i1 * CP], c[i2 * CP + 1] - c[i1 * CP + 1])
         val steps = ceil(len / 1.5f).toInt().coerceIn(1, 96)
-        var px = c[i1 * 4]; var py = c[i1 * 4 + 1]; var pp = c[i1 * 4 + 2]; var pt = c[i1 * 4 + 3]
+        val orient = c[i2 * CP + 4]
+        var px = c[i1 * CP]; var py = c[i1 * CP + 1]; var pp = c[i1 * CP + 2]; var pt = c[i1 * CP + 3]
         for (s in 1..steps) {
             catmull(i0, i1, i2, i3, s / steps.toFloat(), tmp)
-            walk(px, py, pp, pt, tmp[0], tmp[1], tmp[2], tmp[3])
+            walk(px, py, pp, pt, tmp[0], tmp[1], tmp[2], tmp[3], orient)
             px = tmp[0]; py = tmp[1]; pp = tmp[2]; pt = tmp[3]
         }
     }
 
-    private fun walk(ax: Float, ay: Float, ap: Float, at: Float, bx: Float, by: Float, bp: Float, bt: Float) {
+    private fun walk(
+        ax: Float, ay: Float, ap: Float, at: Float,
+        bx: Float, by: Float, bp: Float, bt: Float, orient: Float,
+    ) {
         val len = hypot(bx - ax, by - ay)
         if (len <= 0f) return
+        state.dir = atan2(by - ay, bx - ax)
         var pos = 0f
         var guard = 0
         while (state.distToNext <= len - pos && guard < 4096) {
@@ -202,7 +211,7 @@ class StrokeBuilder {
             val y = ay + (by - ay) * f
             val p = ap + (bp - ap) * f
             val t = at + (bt - at) * f
-            placeDab(x, y, p, t)
+            placeDab(x, y, p, t, orient)
             state.distToNext = spacingAt(p, t)
             guard++
         }
@@ -213,7 +222,7 @@ class StrokeBuilder {
         val b = brush
         val ps = b.pressureSize.coerceIn(0f, 1f)
         val tiltN = (tilt / (PI / 2).toFloat()).coerceIn(0f, 1f)
-        val sizeF = (1f - ps + ps * p) * (1f + b.tiltSize * tiltN * 2f)
+        val sizeF = (1f - ps + ps * p) * (1f + b.tiltSize * tiltN)
         return max(0.35f, baseRadius * sizeF)
     }
 
@@ -227,12 +236,14 @@ class StrokeBuilder {
         return (x and 0xFFFFFF) / 16777215f
     }
 
-    private fun placeDab(x: Float, y: Float, p: Float, tilt: Float) {
+    private fun placeDab(x: Float, y: Float, p: Float, tilt: Float, orientation: Float) {
         val b = brush
-        val r = radiusAt(p, tilt)
+        var r = radiusAt(p, tilt)
+        if (b.sizeJitter > 0f) r = max(0.35f, r * (1f + (nextRandom() - 0.5f) * 2f * b.sizeJitter))
         val po = b.pressureOpacity.coerceIn(0f, 1f)
         val tiltN = (tilt / (PI / 2).toFloat()).coerceIn(0f, 1f)
         var a = b.flow * (1f - po + po * p) * (1f - b.tiltOpacity * tiltN)
+        if (b.opacityJitter > 0f) a *= 1f - nextRandom() * b.opacityJitter
         var rr = r
         if (rr < 1f) {
             // Sub-pixel tips: keep the visual weight via alpha.
@@ -245,6 +256,20 @@ class StrokeBuilder {
             dx += (nextRandom() - 0.5f) * 2f * b.scatter * r * 2f
             dy += (nextRandom() - 0.5f) * 2f * b.scatter * r * 2f
         }
-        out.add(dx, dy, rr, min(1f, a), 0f)
+        var angle = Math.toRadians(b.angle.toDouble()).toFloat()
+        when (b.rotationMode) {
+            RotationMode.DIRECTION -> angle += state.dir
+            RotationMode.PEN -> angle += orientation
+            RotationMode.FIXED -> Unit
+        }
+        if (b.rotationJitter > 0f) {
+            angle += Math.toRadians(((nextRandom() - 0.5f) * 2f * b.rotationJitter).toDouble()).toFloat()
+        }
+        out.add(dx, dy, rr, min(1f, a), angle)
+    }
+
+    private companion object {
+        /** Floats per control point: x, y, pressure, tilt, orientation. */
+        const val CP = 5
     }
 }

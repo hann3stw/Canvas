@@ -9,6 +9,8 @@ import android.util.Log
 import androidx.graphics.lowlatency.BufferInfo
 import androidx.graphics.lowlatency.GLFrontBufferedRenderer
 import androidx.graphics.opengl.egl.EGLManager
+import com.hannes.canvas.brush.Brush
+import com.hannes.canvas.brush.BrushTextures
 import com.hannes.canvas.brush.DabBuffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -20,8 +22,7 @@ data class StrokeStyle(
     val erase: Boolean,
     val color: Int,
     val opacity: Float,
-    val hardness: Float,
-    val buildUp: Boolean,
+    val brush: Brush,
 )
 
 /** A batch of dabs sent from the input thread to the GL thread. */
@@ -338,9 +339,19 @@ class CanvasEngine(
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, dabVbo)
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, n * 4, dabFloats, GLES30.GL_STREAM_DRAW)
 
+        val brush = style.brush
         GLES30.glUseProgram(progDab)
         GLES30.glUniformMatrix4fv(loc(progDab, "uMvp"), 1, false, mvp, 0)
-        GLES30.glUniform1f(loc(progDab, "uHardness"), style.hardness)
+        GLES30.glUniform1f(loc(progDab, "uHardness"), brush.hardness)
+        GLES30.glUniform1f(loc(progDab, "uRoundness"), brush.roundness.coerceIn(0.05f, 1f))
+        val shapeTex = textureFor(brush.shape, repeat = false)
+        GLES30.glUniform1i(loc(progDab, "uShapeMode"), if (shapeTex != 0) 1 else 0)
+        bindTex(0, shapeTex, progDab, "uShape")
+        val grainTex = if (brush.grainDepth > 0f) textureFor(brush.grain, repeat = true) else 0
+        GLES30.glUniform1i(loc(progDab, "uGrainMode"), if (grainTex == 0) 0 else if (brush.grainMoving) 2 else 1)
+        bindTex(1, grainTex, progDab, "uGrain")
+        GLES30.glUniform1f(loc(progDab, "uGrainScale"), BrushTextures.GRAIN_SIZE * brush.grainScale.coerceAtLeast(0.05f))
+        GLES30.glUniform1f(loc(progDab, "uGrainDepth"), brush.grainDepth.coerceIn(0f, 1f))
         GLES30.glEnable(GLES30.GL_BLEND)
         if (outColor) {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 1)
@@ -349,7 +360,7 @@ class CanvasEngine(
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         } else {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 0)
-            if (style.buildUp) {
+            if (brush.buildUp) {
                 GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
                 GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             } else {
@@ -362,6 +373,10 @@ class CanvasEngine(
         GLES30.glBindVertexArray(0)
         GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
         GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 
     private fun bakeStroke() {
@@ -563,6 +578,43 @@ class CanvasEngine(
         val u = undo.canUndo
         val r = undo.canRedo
         main.post { listener.onHistoryChanged(u, r) }
+    }
+
+    // ------------------------------------------------------- brush textures
+
+    private val brushTextures = HashMap<String, Int>()
+
+    /** GL texture for a shape / grain id (uploaded on first use), 0 if none. */
+    private fun textureFor(id: String?, repeat: Boolean): Int {
+        if (id == null || id == Brush.SHAPE_ROUND) return 0
+        brushTextures[id]?.let { return it }
+        val t = BrushTextures.get(id) ?: return 0
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val tex = ids[0]
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        val buf = ByteBuffer.allocateDirect(t.data.size).order(ByteOrder.nativeOrder())
+        buf.put(t.data).position(0)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, t.size, t.size, 0,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf
+        )
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        val wrap = if (repeat) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        brushTextures[id] = tex
+        return tex
+    }
+
+    /** Forget a texture (e.g. a deleted import). */
+    fun dropTexture(id: String) {
+        brushTextures.remove(id)?.let { GLES30.glDeleteTextures(1, intArrayOf(it), 0) }
     }
 
     // --------------------------------------------------------------- helpers

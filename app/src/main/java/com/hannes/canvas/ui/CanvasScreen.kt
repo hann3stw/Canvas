@@ -64,10 +64,10 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit) {
+fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEditBrush: (String) -> Unit) {
     val settings by controller.settings.state.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        TopBar(controller, onOpenSettings, Modifier.align(Alignment.TopCenter))
+        TopBar(controller, onOpenSettings, onEditBrush, Modifier.align(Alignment.TopCenter))
         SideBar(
             controller,
             Modifier
@@ -100,7 +100,12 @@ private fun BarIcon(
 }
 
 @Composable
-private fun TopBar(controller: CanvasController, onOpenSettings: () -> Unit, modifier: Modifier) {
+private fun TopBar(
+    controller: CanvasController,
+    onOpenSettings: () -> Unit,
+    onEditBrush: (String) -> Unit,
+    modifier: Modifier,
+) {
     val tool by controller.tool.collectAsState()
     val color by controller.color.collectAsState()
     var actionsOpen by remember { mutableStateOf(false) }
@@ -145,13 +150,13 @@ private fun TopBar(controller: CanvasController, onOpenSettings: () -> Unit, mod
                 BarIcon(Icons.Filled.Brush, stringResource(R.string.tool_brush), selected = tool == Tool.BRUSH) {
                     if (tool == Tool.BRUSH) brushOpen = true else controller.setTool(Tool.BRUSH)
                 }
-                if (brushOpen && tool == Tool.BRUSH) BrushPopup(controller) { brushOpen = false }
+                if (brushOpen && tool == Tool.BRUSH) BrushLibraryPopup(controller, onEditBrush) { brushOpen = false }
             }
             Box {
                 BarIcon(Icons.Filled.AutoFixNormal, stringResource(R.string.tool_eraser), selected = tool == Tool.ERASER) {
                     if (tool == Tool.ERASER) brushOpen = true else controller.setTool(Tool.ERASER)
                 }
-                if (brushOpen && tool == Tool.ERASER) BrushPopup(controller) { brushOpen = false }
+                if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush) { brushOpen = false }
             }
             BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), enabled = false) {}
             Box(Modifier.padding(start = 6.dp, end = 6.dp)) {

@@ -9,16 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,13 +32,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hannes.canvas.R
-import com.hannes.canvas.brush.Brush
-import com.hannes.canvas.brush.BrushPresets
 import com.hannes.canvas.ui.theme.CanvasColors
-import kotlin.math.roundToInt
 
 @Composable
-private fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val dy = with(LocalDensity.current) { 52.dp.roundToPx() }
     Popup(
         alignment = Alignment.TopEnd,
@@ -57,51 +49,6 @@ private fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             border = BorderStroke(1.dp, CanvasColors.PanelBorder),
             shadowElevation = 8.dp,
         ) { content() }
-    }
-}
-
-@Composable
-fun brushName(b: Brush): String = b.nameRes?.let { stringResource(it) } ?: b.name
-
-@Composable
-fun BrushPopup(controller: CanvasController, onDismiss: () -> Unit) {
-    val tool by controller.tool.collectAsState()
-    val brush by controller.brush.collectAsState()
-    val eraser by controller.eraserBrush.collectAsState()
-    val smoothingOverride by controller.smoothingOverride.collectAsState()
-    val current = if (tool == Tool.ERASER) eraser else brush
-    val list = if (tool == Tool.ERASER) BrushPresets.eraserBrushes else BrushPresets.paintBrushes
-    PanelPopup(onDismiss) {
-        Column(Modifier.width(280.dp).padding(12.dp)) {
-            Text(
-                stringResource(if (tool == Tool.ERASER) R.string.eraser_library else R.string.brush_library),
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(8.dp))
-            for (b in list) {
-                val selected = b.id == current.id
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) CanvasColors.Accent.copy(alpha = 0.25f) else Color.Transparent)
-                        .clickable { controller.selectBrush(b) }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(brushName(b), color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            val sm = smoothingOverride ?: current.smoothing
-            Text(
-                stringResource(R.string.smoothing_value, (sm * 100).roundToInt()),
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Slider(value = sm, onValueChange = { controller.setSmoothing(it) })
-        }
     }
 }
 

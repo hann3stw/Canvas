@@ -1,6 +1,6 @@
 package com.hannes.canvas
 
-import com.hannes.canvas.brush.BrushPresets
+import com.hannes.canvas.brush.BuiltinBrushes
 import com.hannes.canvas.brush.DabBuffer
 import com.hannes.canvas.brush.InputPoint
 import com.hannes.canvas.brush.StrokeBuilder
@@ -18,7 +18,7 @@ class StrokeBuilderTest {
     fun evenSpacingAlongLine() {
         val b = StrokeBuilder()
         val out = DabBuffer()
-        b.begin(BrushPresets.pen.copy(smoothing = 0f), 20f)
+        b.begin(BuiltinBrushes.ink.copy(smoothing = 0f), 20f)
         val pts = line(50, 3f)
         pts.forEach { b.add(it, out) }
         b.end(pts.last(), out)
@@ -41,7 +41,7 @@ class StrokeBuilderTest {
         val b = StrokeBuilder()
         val outA = DabBuffer()
         val outB = DabBuffer()
-        a.begin(BrushPresets.pen, 10f); b.begin(BrushPresets.pen, 10f)
+        a.begin(BuiltinBrushes.ink, 10f); b.begin(BuiltinBrushes.ink, 10f)
         val pts = line(30, 2f)
         pts.take(15).forEach { a.add(it, outA); b.add(it, outB) }
         a.predict(line(5, 2f, 60.0).map { it.copy(x = it.x + 30f) }, DabBuffer())
@@ -51,10 +51,27 @@ class StrokeBuilderTest {
     }
 
     @Test
+    fun predictionDoesNotChangeJitteredState() {
+        for (brush in BuiltinBrushes.all) {
+            val a = StrokeBuilder()
+            val b = StrokeBuilder()
+            val outA = DabBuffer()
+            val outB = DabBuffer()
+            a.begin(brush, 30f); b.begin(brush, 30f)
+            val pts = line(40, 2f)
+            pts.take(20).forEach { a.add(it, outA); b.add(it, outB) }
+            a.predict(line(5, 2f, 80.0).map { it.copy(x = it.x + 40f) }, DabBuffer())
+            pts.drop(20).forEach { a.add(it, outA); b.add(it, outB) }
+            assertEquals(brush.id, outB.count, outA.count)
+            for (i in 0 until outA.count * DabBuffer.STRIDE) assertEquals(brush.id, outB.data[i], outA.data[i], 1e-4f)
+        }
+    }
+
+    @Test
     fun tapLeavesDot() {
         val b = StrokeBuilder()
         val out = DabBuffer()
-        b.begin(BrushPresets.pen, 10f)
+        b.begin(BuiltinBrushes.ink, 10f)
         val p = InputPoint(5f, 5f, 0.5f, 0f, 0f, 0.0)
         b.add(p, out)
         b.end(p, out)

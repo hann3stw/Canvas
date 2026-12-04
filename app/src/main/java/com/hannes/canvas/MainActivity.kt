@@ -18,6 +18,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hannes.canvas.input.PenEventHub
+import com.hannes.canvas.ui.BrushEditorScreen
 import com.hannes.canvas.ui.ButtonTestScreen
 import com.hannes.canvas.ui.CanvasScreen
 import com.hannes.canvas.ui.SettingsScreen
@@ -28,7 +29,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var canvasView: CanvasView
     private val hub = PenEventHub()
 
-    private enum class Screen { CANVAS, SETTINGS, BUTTON_TEST }
+    private enum class Screen { CANVAS, SETTINGS, BUTTON_TEST, BRUSH_EDITOR }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,17 +59,23 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AppRoot(app: CanvasApp) {
         var screen by rememberSaveable { mutableStateOf(Screen.CANVAS) }
+        var editBrushId by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(screen) {
             canvasView.inputEnabled = screen == Screen.CANVAS
             if (screen == Screen.CANVAS) {
                 hub.stylusSink = canvasView::observeStylus
                 canvasView.redraw()
-            } else if (screen == Screen.SETTINGS) {
+            } else if (screen != Screen.BUTTON_TEST) {
                 hub.stylusSink = null
             }
         }
         when (screen) {
-            Screen.CANVAS -> CanvasScreen(app.controller, onOpenSettings = { screen = Screen.SETTINGS })
+            Screen.CANVAS -> CanvasScreen(
+                app.controller,
+                onOpenSettings = { screen = Screen.SETTINGS },
+                onEditBrush = { editBrushId = it; screen = Screen.BRUSH_EDITOR },
+            )
+            Screen.BRUSH_EDITOR -> BrushEditorScreen(app.brushes, editBrushId, onBack = { screen = Screen.CANVAS })
             Screen.SETTINGS -> SettingsScreen(
                 app.settings,
                 onBack = { screen = Screen.CANVAS },

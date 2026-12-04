@@ -2,6 +2,8 @@ package com.hannes.canvas
 
 import android.app.Application
 import android.app.LocaleManager
+import com.hannes.canvas.brush.BrushLibrary
+import com.hannes.canvas.brush.BrushTextures
 import com.hannes.canvas.settings.AppLanguage
 import com.hannes.canvas.settings.LocaleHelper
 import com.hannes.canvas.settings.SettingsRepository
@@ -12,11 +14,19 @@ class CanvasApp : Application() {
         private set
     lateinit var controller: CanvasController
         private set
+    lateinit var brushes: BrushLibrary
+        private set
 
     override fun onCreate() {
         super.onCreate()
         settings = SettingsRepository(this)
-        controller = CanvasController(settings)
+        BrushTextures.init(this)
+        brushes = BrushLibrary(this)
+        // Generate the procedural brush textures up front so the first stroke doesn't stall.
+        Thread({
+            (BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
+        }, "BrushTextures").apply { priority = Thread.MIN_PRIORITY }.start()
+        controller = CanvasController(this, settings, brushes)
         syncLanguage()
     }
 

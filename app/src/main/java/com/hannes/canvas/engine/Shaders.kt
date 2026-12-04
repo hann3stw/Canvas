@@ -138,39 +138,67 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec4 aDab;   // x, y, radius, alpha
 layout(location = 2) in float aAngle;
 uniform mat4 uMvp;
+uniform float uRoundness;
 out vec2 vLocal;
+out vec2 vDocPos;
+out vec2 vCenter;
 out float vAlpha;
 out float vRadius;
 void main() {
     vec2 c = aPos * 2.0 - 1.0;
-    float r = aDab.z + 1.0;
-    vLocal = c * (r / aDab.z);
+    float r = aDab.z;
+    vec2 radii = vec2(r, max(r * uRoundness, 0.5));
+    vec2 ext = radii + 1.0;          // one extra pixel for anti-aliasing
+    vLocal = c * ext / radii;
+    vec2 q = c * ext;
     float ca = cos(aAngle);
     float sa = sin(aAngle);
-    vec2 rc = vec2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
+    vec2 rc = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
+    vDocPos = aDab.xy + rc;
+    vCenter = aDab.xy;
     vAlpha = aDab.w;
-    vRadius = aDab.z;
-    gl_Position = uMvp * vec4(aDab.xy + rc * r, 0.0, 1.0);
+    vRadius = min(radii.x, radii.y);
+    gl_Position = uMvp * vec4(vDocPos, 0.0, 1.0);
 }
 """
 
     const val DAB_FS = """#version 300 es
 precision highp float;
 in vec2 vLocal;
+in vec2 vDocPos;
+in vec2 vCenter;
 in float vAlpha;
 in float vRadius;
 uniform float uHardness;
+uniform int uShapeMode;   // 0 procedural round, 1 shape texture
+uniform sampler2D uShape;
+uniform int uGrainMode;   // 0 none, 1 texturized (fixed to canvas), 2 moving with the dab
+uniform sampler2D uGrain;
+uniform float uGrainScale; // document px per grain tile
+uniform float uGrainDepth;
 uniform int uOutMode;   // 0 coverage into R, 1 premultiplied color
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 out vec4 o;
 void main() {
-    float d = length(vLocal);
-    if (d >= 1.0) discard;
-    float aa = min(1.0, 1.2 / vRadius);
-    float w = max(1.0 - uHardness, aa);
-    float f = clamp((1.0 - d) / w, 0.0, 1.0);
-    f = f * f * (3.0 - 2.0 * f);
+    float f;
+    if (uShapeMode == 0) {
+        float d = length(vLocal);
+        if (d >= 1.0) discard;
+        float aa = min(1.0, 1.2 / vRadius);
+        float w = max(1.0 - uHardness, aa);
+        f = clamp((1.0 - d) / w, 0.0, 1.0);
+        f = f * f * (3.0 - 2.0 * f);
+    } else {
+        if (abs(vLocal.x) >= 1.0 || abs(vLocal.y) >= 1.0) discard;
+        f = texture(uShape, vLocal * 0.5 + 0.5).r;
+    }
+    if (uGrainMode != 0) {
+        vec2 gp = uGrainMode == 1 ? vDocPos : (vDocPos - vCenter);
+        float g = texture(uGrain, gp / uGrainScale).r;
+        f *= mix(1.0, g, uGrainDepth);
+    }
     float c = f * vAlpha;
+    if (c <= 0.0) discard;
     if (uOutMode == 0) {
         o = vec4(c, 0.0, 0.0, c);
     } else {

@@ -17,11 +17,90 @@
     <string name="gesture_triple">Dreifachklick</string>
 
     <!-- Pinsel -->
-    <string name="brush_ink_pen">Tintenstift</string>
-    <string name="brush_soft">Weicher Pinsel</string>
+    <string name="brush_pencil">Bleistift</string>
+    <string name="brush_fineliner">Fineliner</string>
+    <string name="brush_ink">Tusche</string>
+    <string name="brush_marker">Marker</string>
     <string name="brush_airbrush">Airbrush</string>
+    <string name="brush_watercolor">Aquarell</string>
+    <string name="brush_chalk">Kreide</string>
+    <string name="brush_charcoal">Kohle</string>
     <string name="brush_hard_eraser">Harter Radierer</string>
     <string name="brush_soft_eraser">Weicher Radierer</string>
+    <string name="brush_copy_name">%1$s Kopie</string>
+
+    <!-- Pinselbibliothek -->
+    <string name="brushes_all">Alle</string>
+    <string name="brushes_favorites">Favoriten</string>
+    <string name="favorites_hint">Der Einzelklick auf die Stifttaste wechselt in dieser Reihenfolge durch deine Favoriten.</string>
+    <string name="no_favorites">Noch keine Favoriten. Tippe auf den Stern neben einem Pinsel.</string>
+    <string name="favorite_add">Zu Favoriten hinzufügen</string>
+    <string name="favorite_remove">Aus Favoriten entfernen</string>
+    <string name="move_up">Nach oben</string>
+    <string name="move_down">Nach unten</string>
+    <string name="brush_more">Mehr</string>
+    <string name="brush_edit">Bearbeiten</string>
+    <string name="brush_duplicate">Duplizieren</string>
+    <string name="brush_rename">Umbenennen</string>
+    <string name="brush_delete">Löschen</string>
+    <string name="brush_reset">Auf Standard zurücksetzen</string>
+    <string name="brush_delete_confirm">„%1$s“ löschen? Das kann nicht rückgängig gemacht werden.</string>
+    <string name="brush_name">Name</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="done">Fertig</string>
+    <string name="feedback_brush_duplicated">Dupliziert: %1$s</string>
+    <string name="feedback_brush_deleted">Pinsel gelöscht</string>
+    <string name="feedback_brush_reset">Pinsel zurückgesetzt</string>
+    <string name="feedback_texture_imported">Bild importiert</string>
+    <string name="error_texture_import">Das Bild konnte nicht importiert werden</string>
+    <string name="error_no_favorites">Keine Lieblingspinsel – markiere welche mit dem Stern</string>
+
+    <!-- Pinsel-Editor -->
+    <string name="editor_title">Pinsel-Editor</string>
+    <string name="editor_preview">Vorschau</string>
+    <string name="tab_stroke">Strich</string>
+    <string name="tab_shape">Form</string>
+    <string name="tab_grain">Körnung</string>
+    <string name="tab_dynamics">Dynamik</string>
+    <string name="tab_properties">Eigenschaften</string>
+    <string name="param_spacing">Abstand</string>
+    <string name="param_scatter">Streuung</string>
+    <string name="param_smoothing">Stabilisierung</string>
+    <string name="param_flow">Fluss</string>
+    <string name="param_build_up">Aufbauen</string>
+    <string name="param_build_up_desc">Überlappende Abdrücke addieren sich (Airbrush, Aquarell). Aus: Ein Strich wird nie dunkler als seine Deckkraft.</string>
+    <string name="param_shape_source">Formquelle</string>
+    <string name="param_hardness">Härte</string>
+    <string name="param_roundness">Rundheit</string>
+    <string name="param_angle">Winkel</string>
+    <string name="param_rotation">Drehung</string>
+    <string name="param_rotation_jitter">Zufällige Drehung</string>
+    <string name="rotation_fixed">Fest</string>
+    <string name="rotation_direction">Strichrichtung</string>
+    <string name="rotation_pen">Stiftausrichtung</string>
+    <string name="param_grain_source">Körnungsquelle</string>
+    <string name="grain_none">Keine</string>
+    <string name="param_grain_scale">Skalierung</string>
+    <string name="param_grain_depth">Tiefe</string>
+    <string name="param_grain_mode">Körnungsverhalten</string>
+    <string name="grain_texturized">Texturiert (fest auf der Leinwand)</string>
+    <string name="grain_moving">Bewegt (mit jedem Abdruck)</string>
+    <string name="param_pressure_size">Druck → Größe</string>
+    <string name="param_pressure_opacity">Druck → Deckkraft</string>
+    <string name="param_tilt_size">Neigung → Größe</string>
+    <string name="param_tilt_opacity">Neigung → Deckkraft</string>
+    <string name="param_size_jitter">Größe zufällig</string>
+    <string name="param_opacity_jitter">Deckkraft zufällig</string>
+    <string name="param_min_size">Minimale Größe</string>
+    <string name="param_max_size">Maximale Größe</string>
+    <string name="param_default_size">Standardgröße</string>
+    <string name="param_default_opacity">Standard-Deckkraft</string>
+    <string name="import_image">Bild importieren</string>
+    <string name="import_shape_hint">Helle Formen auf dunklem Grund oder dunkle Formen auf Weiß – beides funktioniert.</string>
+    <string name="shape_round">Rund</string>
+    <string name="value_percent">%1$d %%</string>
+    <string name="value_degrees">%1$d°</string>
 
     <!-- Füllmethoden -->
     <string name="blend_normal">Normal</string>
