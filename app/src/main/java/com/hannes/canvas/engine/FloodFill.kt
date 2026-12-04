@@ -10,6 +10,7 @@ package com.hannes.canvas.engine
  * small holes of grainy pencil / chalk lines or tiny gaps in a sketch. The region found that way
  * is grown back by [gap] px afterwards, plus a rim of [expand] px; the fill is painted *behind*
  * existing paint there, so it reaches under anti-aliased line edges without covering the lines.
+ * With [rimIntoBarrier] false (magic wand) the rim never reaches into the barrier pixels.
  */
 object FloodFill {
     const val CORE: Byte = 1
@@ -20,7 +21,7 @@ object FloodFill {
 
     fun run(
         px: ByteArray, w: Int, h: Int, sx: Int, sy: Int,
-        tolerance: Int, expand: Int, gap: Int = 0,
+        tolerance: Int, expand: Int, gap: Int = 0, rimIntoBarrier: Boolean = true,
     ): Result? {
         if (sx !in 0 until w || sy !in 0 until h) return null
         val s = (sy * w + sx) * 4
@@ -103,7 +104,10 @@ object FloodFill {
             val dst = y * rw
             for (x in 0 until rw) if (filled[src + x] != 0.toByte()) mask[dst + x] = CORE
         }
-        if (e > 0) dilate(mask, rw, rh, e)
+        if (e > 0) {
+            if (rimIntoBarrier) dilate(mask, rw, rh, e)
+            else growThrough(mask, rw, rh, e) { x, y -> barrier[(rect.top + y) * w + rect.left + x] == 0.toByte() }
+        }
         return Result(mask, rect)
     }
 
@@ -126,6 +130,46 @@ object FloodFill {
             }
         }
         return out
+    }
+
+    /**
+     * Grows the core by up to [r] steps (8-neighbourhood) through pixels where [open] is true
+     * only, so the rim never crosses a line; new pixels become [RIM].
+     */
+    private inline fun growThrough(mask: ByteArray, w: Int, h: Int, r: Int, open: (Int, Int) -> Boolean) {
+        var front = IntArray(256)
+        var fn = 0
+        for (i in mask.indices) {
+            if (mask[i] != CORE) continue
+            val x = i % w; val y = i / w
+            var edge = false
+            for (ny in y - 1..y + 1) for (nx in x - 1..x + 1) {
+                if (nx in 0 until w && ny in 0 until h && mask[ny * w + nx] == 0.toByte()) edge = true
+            }
+            if (edge) {
+                if (fn == front.size) front = front.copyOf(fn * 2)
+                front[fn++] = i
+            }
+        }
+        var next = IntArray(256)
+        repeat(r) {
+            var nn = 0
+            for (k in 0 until fn) {
+                val i = front[k]
+                val x = i % w; val y = i / w
+                for (ny in y - 1..y + 1) for (nx in x - 1..x + 1) {
+                    if (nx !in 0 until w || ny !in 0 until h) continue
+                    val j = ny * w + nx
+                    if (mask[j] != 0.toByte() || !open(nx, ny)) continue
+                    mask[j] = RIM
+                    if (nn == next.size) next = next.copyOf(nn * 2)
+                    next[nn++] = j
+                }
+            }
+            val t = front; front = next; next = t
+            fn = nn
+            if (fn == 0) return
+        }
     }
 
     /** Square dilation by [r] px (separable, prefix sums); new pixels become [RIM]. */

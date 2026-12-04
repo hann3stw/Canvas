@@ -1176,7 +1176,7 @@ class CanvasEngine(
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
         val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
-        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap) ?: return false
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap, rimIntoBarrier = false) ?: return false
         val r = res.rect
         val before = readRegion(layer.target, r)
         val after = before.copyOf()
@@ -1288,7 +1288,7 @@ class CanvasEngine(
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return
         val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
-        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap) ?: return
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap, rimIntoBarrier = false) ?: return
         val shape = ByteArray(res.mask.size) { if (res.mask[it] != 0.toByte()) -1 else 0 }
         applyShape(res.rect, shape, op)
     }
@@ -1453,7 +1453,9 @@ class CanvasEngine(
             return
         }
         val full = readRegion(layer.target, fullRect)
-        val b = (if (selActive) SelectionMask.bounds(maskArray(), docWidth, docHeight) else alphaBounds(full))
+        // only what is painted and selected: an inverted or "select all" selection would
+        // otherwise put the box around the whole canvas
+        val b = alphaBounds(full, if (selActive) maskArray() else null)
         if (b == null) {
             main.post { listener.onTransformStarted(null) }
             return
@@ -1642,15 +1644,17 @@ class CanvasEngine(
         compositeAll()
     }
 
-    private fun alphaBounds(px: ByteArray): IRect? {
+    /** Bounds of the painted pixels (alpha > 0), limited to [mask] != 0 when given. */
+    private fun alphaBounds(px: ByteArray, mask: ByteArray? = null): IRect? {
         var minX = docWidth; var minY = docHeight; var maxX = -1; var maxY = -1
+        fun on(i: Int) = px[i * 4 + 3] != 0.toByte() && (mask == null || mask[i] != 0.toByte())
         for (y in 0 until docHeight) {
             val row = y * docWidth
             var first = -1
-            for (x in 0 until docWidth) if (px[(row + x) * 4 + 3] != 0.toByte()) { first = x; break }
+            for (x in 0 until docWidth) if (on(row + x)) { first = x; break }
             if (first < 0) continue
             var last = first
-            for (x in docWidth - 1 downTo first) if (px[(row + x) * 4 + 3] != 0.toByte()) { last = x; break }
+            for (x in docWidth - 1 downTo first) if (on(row + x)) { last = x; break }
             if (first < minX) minX = first
             if (last > maxX) maxX = last
             if (y < minY) minY = y

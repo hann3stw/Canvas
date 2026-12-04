@@ -260,6 +260,60 @@ class TransformState(val srcLeft: Float, val srcTop: Float, val srcRight: Float,
      * proportions when scaling at a corner.
      */
     fun drag(start: TransformState, kind: TransformDrag, mode: TransformMode, sx: Float, sy: Float, x: Float, y: Float, uniform: Boolean) {
+        applyDrag(start, kind, mode, sx, sy, x, y, uniform)
+        if (isValid() || !start.isValid()) return
+        // the pen went too far (box would fold over or collapse): stop where it was still fine
+        var lo = 0f
+        var hi = 1f
+        repeat(14) {
+            val t = (lo + hi) / 2
+            applyDrag(start, kind, mode, sx, sy, sx + (x - sx) * t, sy + (y - sy) * t, uniform)
+            if (isValid()) lo = t else hi = t
+        }
+        applyDrag(start, kind, mode, sx, sy, sx + (x - sx) * lo, sy + (y - sy) * lo, uniform)
+    }
+
+    /**
+     * False when the geometry cannot be drawn sensibly: the corner quad is not convex (perspective
+     * would run off to infinity), collapsed, extremely foreshortened, or the warped surface folds
+     * over itself.
+     */
+    fun isValid(): Boolean {
+        val srcArea = (srcRight - srcLeft) * (srcBottom - srcTop)
+        val minCross = (srcArea * 1e-4f).coerceAtLeast(0.5f)
+        var sign = 0
+        for (i in 0 until 4) {
+            val a = corner(i); val b = corner(i + 1); val c = corner(i + 2)
+            val cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+            if (kotlin.math.abs(cr) < minCross) return false
+            val sg = if (cr > 0) 1 else -1
+            if (sign == 0) sign = sg else if (sg != sign) return false
+        }
+        // perspective strength: homogeneous w at the corners must stay within a sane ratio
+        updateH()
+        val ws = doubleArrayOf(1.0, 1.0 + h[6], 1.0 + h[6] + h[7], 1.0 + h[7])
+        val wMin = ws.min()
+        if (wMin <= 0.0 || ws.max() / wMin > 25.0) return false
+        if (offsets.all { it == 0f }) return true
+        // warp: every cell of a coarse mesh keeps the orientation of the box
+        val n = 12
+        val m = mesh(n)
+        for (j in 0 until n) for (i in 0 until n) {
+            val p00 = (j * (n + 1) + i) * 2
+            val p10 = p00 + 2
+            val p01 = p00 + (n + 1) * 2
+            val p11 = p01 + 2
+            // twice the signed area of the cell (shoelace over p00 p10 p11 p01)
+            val ar = (m[p00] * m[p10 + 1] - m[p10] * m[p00 + 1]) +
+                (m[p10] * m[p11 + 1] - m[p11] * m[p10 + 1]) +
+                (m[p11] * m[p01 + 1] - m[p01] * m[p11 + 1]) +
+                (m[p01] * m[p00 + 1] - m[p00] * m[p01 + 1])
+            if (ar * sign <= 0f) return false
+        }
+        return true
+    }
+
+    private fun applyDrag(start: TransformState, kind: TransformDrag, mode: TransformMode, sx: Float, sy: Float, x: Float, y: Float, uniform: Boolean) {
         set(start)
         val dx = x - sx; val dy = y - sy
         when (kind) {

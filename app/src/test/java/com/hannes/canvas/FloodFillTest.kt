@@ -104,4 +104,11 @@ class FloodFillTest {
         val r = FloodFill.run(px, w, w, 10, 10, tolerance = 10, expand = 0, gap = 4)!!
         assertEquals(9, r.rect.left); assertEquals(12, r.rect.right)
     }
+
+    @Test
+    fun wandRimStaysOutOfTheLines() {
+        val r = FloodFill.run(ring(), 10, 10, 5, 5, tolerance = 10, expand = 2, gap = 1, rimIntoBarrier = false)!!
+        // inside only: the ring pixels are never part of the result
+        assertEquals(16, r.mask.count { it != 0.toByte() })
+    }
 }

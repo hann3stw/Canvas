@@ -91,4 +91,41 @@ class TransformStateTest {
         assertEquals(TransformDrag.None, t.hit(300f, 300f, 6f, TransformMode.DISTORT, 20f))
         assertEquals(TransformDrag.Warp(1, 1), t.hit(33f, 17f, 6f, TransformMode.WARP, 20f))
     }
+
+    @Test
+    fun distortCannotFoldTheBox() {
+        val s = box(); val t = s.copy()
+        // drag the top-right corner far past the bottom-left one: the quad would turn inside out
+        t.drag(s, TransformDrag.Corner(1), TransformMode.DISTORT, 100f, 0f, -200f, 150f, uniform = false)
+        assertTrue(t.isValid())
+        val p = t.pointAt(1f, 0f)
+        assertTrue(p[0] < 100f) // it still followed the pen as far as possible
+    }
+
+    @Test
+    fun distortEdgeCannotCollapse() {
+        val s = box(); val t = s.copy()
+        t.drag(s, TransformDrag.Edge(0), TransformMode.DISTORT, 50f, 0f, 50f, 50f, uniform = false)
+        assertTrue(t.isValid())
+    }
+
+    @Test
+    fun warpCannotFoldOverItself() {
+        val s = box(); val t = s.copy()
+        val p = s.warpPoint(1, 1)
+        t.drag(s, TransformDrag.Warp(1, 1), TransformMode.WARP, p[0], p[1], p[0] + 400f, p[1], uniform = false)
+        assertTrue(t.isValid())
+        // a small warp is untouched
+        val u = s.copy()
+        u.drag(s, TransformDrag.Warp(1, 1), TransformMode.WARP, p[0], p[1], p[0] + 5f, p[1] + 3f, uniform = false)
+        assertPt(p[0] + 5f, p[1] + 3f, u.warpPoint(1, 1))
+    }
+
+    @Test
+    fun mirroringByScaleIsAllowed() {
+        val s = box(); val t = s.copy()
+        t.drag(s, TransformDrag.Edge(1), TransformMode.FREE, 100f, 25f, -100f, 25f, uniform = false)
+        assertTrue(t.isValid())
+        assertPt(-100f, 0f, t.pointAt(1f, 0f))
+    }
 }

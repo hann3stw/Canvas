@@ -567,7 +567,9 @@ class CanvasView(
         t.postConcat(inverse)
         val v = FloatArray(9)
         t.getValues(v)
+        val before = ts.copy()
         ts.applyAffine(v[Matrix.MSCALE_X], v[Matrix.MSKEW_X], v[Matrix.MTRANS_X], v[Matrix.MSKEW_Y], v[Matrix.MSCALE_Y], v[Matrix.MTRANS_Y])
+        if (!ts.isValid() && before.isValid()) ts.set(before)
         transformChanged()
     }
 
