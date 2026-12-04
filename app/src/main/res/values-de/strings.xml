@@ -367,4 +367,8 @@
     <string name="ref_template_adjust">Vorlage verschieben</string>
     <string name="ref_template_adjust_hint">Zieh die Vorlage mit dem Stift. Zwei Finger darauf skalieren und drehen sie.</string>
     <string name="ref_template_done">Fertig</string>
+    <string name="layer_lock">Ebene sperren</string>
+    <string name="layer_lock_desc">Auf dieser Ebene kann nicht gemalt, radiert, gefüllt oder transformiert werden – gegen versehentliche Striche</string>
+    <string name="feedback_layer_locked">Diese Ebene ist gesperrt</string>
+    <string name="feedback_ref_layer_locked">Referenz-Ebene gesperrt – du malst jetzt auf der Ebene darunter</string>
 </resources>

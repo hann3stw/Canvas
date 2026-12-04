@@ -372,4 +372,8 @@
     <string name="ref_template_adjust">Move template</string>
     <string name="ref_template_adjust_hint">Drag the template with the pen. Two fingers on it scale and rotate it.</string>
     <string name="ref_template_done">Done</string>
+    <string name="layer_lock">Lock layer</string>
+    <string name="layer_lock_desc">Nothing can paint, erase, fill or transform this layer – against accidental strokes</string>
+    <string name="feedback_layer_locked">This layer is locked</string>
+    <string name="feedback_ref_layer_locked">Reference layer locked – you now paint on the layer below</string>
 </resources>

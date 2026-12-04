@@ -1044,6 +1044,7 @@ class CanvasEngine(
             return
         }
         val layer = document?.current ?: return
+        if (layer.locked) return
         val r = IRect(0, 0, docWidth, docHeight)
         undo.push(PixelPatch(layer.id, r, PatchData.of(readRegion(layer.target, r))))
         layer.target.bind()
@@ -1188,6 +1189,16 @@ class CanvasEngine(
         publishLayers()
     }
 
+    /** Locks the current layer (one undo step) and moves on to the layer below it (else above). */
+    fun lockCurrentLayer() {
+        val doc = document ?: return
+        if (strokeActive) return
+        val layer = doc.current ?: return
+        if (!layer.locked) setLayerProps(layer.id, layer.props().copy(locked = true))
+        val i = doc.currentIndex
+        if (doc.layers.size > 1) selectLayer(doc.layers[if (i > 0) i - 1 else i + 1].id)
+    }
+
     /** Paints the layer onto the one below (with its opacity and blend mode) and removes it. */
     fun mergeDown(id: Long) {
         val doc = document ?: return
@@ -1196,6 +1207,7 @@ class CanvasEngine(
         if (index <= 0) return
         val upper = doc.layers[index]
         val lower = doc.layers[index - 1]
+        if (upper.locked || lower.locked) return
         val full = fullRect
         val before = PatchData.of(readRegion(lower.target, full))
         var clipBase: Layer? = null
@@ -1291,7 +1303,7 @@ class CanvasEngine(
     fun fill(x: Float, y: Float, color: Int, tolerance: Float, expand: Int, gap: Int, allLayers: Boolean): Boolean {
         val doc = document ?: return false
         val layer = doc.current ?: return false
-        if (strokeActive || transform != null || !layer.visible) return false
+        if (strokeActive || transform != null || !layer.visible || layer.locked) return false
         val ix = x.toInt()
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
@@ -1476,7 +1488,7 @@ class CanvasEngine(
         val layer = document?.current ?: return
         if (strokeActive) return
         val r = selectionBounds() ?: return
-        if (layer.alphaLock) return
+        if (layer.alphaLock || layer.locked) return
         val before = readRegion(layer.target, r)
         val after = ByteArray(before.size)
         SelectionMask.limit(before, after, maskArray(), docWidth, r)
@@ -1486,7 +1498,7 @@ class CanvasEngine(
     /** Fills the selection on the current layer with [color]. */
     fun fillSelection(color: Int) {
         val layer = document?.current ?: return
-        if (strokeActive) return
+        if (strokeActive || layer.locked) return
         val r = selectionBounds() ?: return
         val before = readRegion(layer.target, r)
         val after = before.copyOf()
@@ -1514,7 +1526,7 @@ class CanvasEngine(
         val copy = px.copyOf()
         SelectionMask.limit(ByteArray(px.size), copy, maskArray(), docWidth, r)
         val entries = ArrayList<UndoEntry>()
-        if (cut && !layer.alphaLock) {
+        if (cut && !layer.alphaLock && !layer.locked) {
             val rest = ByteArray(px.size)
             SelectionMask.limit(px, rest, maskArray(), docWidth, r)
             entries.add(PixelPatch(layer.id, r, PatchData.of(px)))
@@ -1570,7 +1582,7 @@ class CanvasEngine(
     fun beginTransform() {
         val doc = document ?: return
         val layer = doc.current
-        if (layer == null || strokeActive || transform != null) {
+        if (layer == null || layer.locked || strokeActive || transform != null) {
             main.post { listener.onTransformStarted(null) }
             return
         }

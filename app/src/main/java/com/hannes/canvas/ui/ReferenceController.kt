@@ -290,7 +290,9 @@ class ReferenceController(private val context: Context, private val host: Canvas
             }
             b.layers { importImageLayer(bmp) }
             host.show(R.string.feedback_ref_layer)
-            host.setTool(Tool.TRANSFORM)
+            // the new layer is not known to the UI yet: skip the lock check of the old one
+            host.setTool(Tool.TRANSFORM, checkLock = false)
+            host.lockAfterTransform = true
         }
     }
 

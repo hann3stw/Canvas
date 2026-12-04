@@ -197,14 +197,17 @@ class CanvasController(
         bridge?.layers { featherSelection(r) }
     }
     fun clearSelection() {
+        if (blockIfLocked()) return
         bridge?.layers { clearSelectedPixels() }
         show(R.string.feedback_selection_cleared)
     }
     fun fillSelection() {
+        if (blockIfLocked()) return
         val c = _color.value
         bridge?.layers { fillSelection(c) }
     }
     fun selectionToLayer(cut: Boolean) {
+        if (cut && blockIfLocked()) return
         val s = _layers.value ?: return
         if (s.layers.size >= s.maxLayers) {
             showImportant(R.string.error_max_layers, s.maxLayers)
@@ -298,9 +301,18 @@ class CanvasController(
         _opacity.value = opacityFor(_tool.value)
     }
 
-    fun setTool(t: Tool) {
+    fun setTool(t: Tool, checkLock: Boolean = true) {
         val cur = _tool.value
-        if (cur == Tool.TRANSFORM && t != Tool.TRANSFORM) bridge?.commitTransform()
+        if (checkLock && t == Tool.TRANSFORM && cur != Tool.TRANSFORM && blockIfLocked()) return
+        if (cur == Tool.TRANSFORM && t != Tool.TRANSFORM) {
+            bridge?.commitTransform()
+            if (lockAfterTransform) {
+                // a picture imported as a layer is placed: lock it and paint on the layer below
+                lockAfterTransform = false
+                bridge?.layers { lockCurrentLayer() }
+                show(R.string.feedback_ref_layer_locked)
+            }
+        }
         _tool.value = t
         loadSliders()
         scheduleSave()
@@ -317,6 +329,7 @@ class CanvasController(
     fun onTransformActive(on: Boolean) { _transformActive.value = on }
 
     fun onTransformFailed() {
+        lockAfterTransform = false
         _tool.value = toolBeforeTransform
         loadSliders()
         show(R.string.feedback_nothing_to_transform)
@@ -541,12 +554,52 @@ class CanvasController(
         bridge?.layers { duplicateLayer(id) }
     }
     fun deleteLayer(id: Long) = bridge?.layers { deleteLayer(id) }
-    fun mergeDown(id: Long) = bridge?.layers { mergeDown(id) }
+    fun mergeDown(id: Long) {
+        val s = _layers.value ?: return
+        val i = s.layers.indexOfFirst { it.id == id }
+        if (i > 0 && (s.layers[i].props.locked || s.layers[i - 1].props.locked)) {
+            showImportant(R.string.feedback_layer_locked)
+            return
+        }
+        bridge?.layers { mergeDown(id) }
+    }
+
+    fun toggleLayerLock(id: Long) {
+        val l = _layers.value?.layers?.firstOrNull { it.id == id } ?: return
+        setLayerProps(id, l.props.copy(locked = !l.props.locked))
+    }
+
+    /** The layer being painted on is locked. */
+    fun currentLayerLocked(): Boolean {
+        val s = _layers.value ?: return false
+        return s.layers.firstOrNull { it.id == s.currentId }?.props?.locked == true
+    }
+
+    /** Says so and returns true when the current layer is locked. */
+    fun blockIfLocked(): Boolean {
+        if (!currentLayerLocked()) return false
+        showImportant(R.string.feedback_layer_locked)
+        return true
+    }
+
+    /** Set by "import as layer": lock the new layer once it has been placed. */
+    var lockAfterTransform = false
+
+    /** Clears the current layer (or the selected part of it). */
+    fun clearCurrentLayer() {
+        if (blockIfLocked()) return
+        bridge?.clearLayer()
+        show(R.string.feedback_layer_cleared)
+    }
     fun moveLayer(id: Long, to: Int) = bridge?.layers { moveLayer(id, to) }
     fun setLayerProps(id: Long, p: LayerProps, commit: Boolean = true) = bridge?.layers { setLayerProps(id, p, commit) }
     fun setBackground(visible: Boolean, color: Int) = bridge?.layers { setBackground(visible, color) }
 
     fun clearLayer(id: Long) {
+        if (_layers.value?.layers?.firstOrNull { it.id == id }?.props?.locked == true) {
+            showImportant(R.string.feedback_layer_locked)
+            return
+        }
         bridge?.layers {
             selectLayer(id)
             clearCurrentLayer()

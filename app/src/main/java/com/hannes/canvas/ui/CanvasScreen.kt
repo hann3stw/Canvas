@@ -188,8 +188,7 @@ private fun TopBar(
                         text = { Text(stringResource(R.string.action_clear_layer)) },
                         onClick = {
                             actionsOpen = false
-                            controller.bridge?.clearLayer()
-                            controller.show(R.string.feedback_layer_cleared)
+                            controller.clearCurrentLayer()
                         },
                     )
                     DropdownMenuItem(

@@ -360,6 +360,9 @@ class CanvasView(
                 else -> StrokeMode.SELECT_SHAPE
             }
         }
+        // a locked layer takes no paint (the selection tools only change the selection)
+        val paints = (mode == StrokeMode.DRAW && tool != Tool.SELECT) || mode == StrokeMode.FILL
+        if (paints && controller.blockIfLocked()) mode = StrokeMode.IGNORE
 
         when (mode) {
             StrokeMode.PICK -> {
@@ -833,6 +836,7 @@ class CanvasView(
     override fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap) = controller.onLayerThumbnail(id, bitmap)
 
     override fun fillAtView(x: Float, y: Float) {
+        if (controller.blockIfLocked()) return
         val d = toDoc(x, y)
         val dx = d[0]
         val dy = d[1]

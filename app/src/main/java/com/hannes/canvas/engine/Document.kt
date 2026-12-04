@@ -21,6 +21,8 @@ class Layer(
     var blendMode = BlendMode.NORMAL
     var alphaLock = false
     var clipping = false
+    /** Locked: nothing can paint, erase, fill or transform it (against accidental edits). */
+    var locked = false
 }
 
 /** The user-editable properties of a layer (undo snapshots, UI state). */
@@ -31,13 +33,15 @@ data class LayerProps(
     val blendMode: BlendMode = BlendMode.NORMAL,
     val alphaLock: Boolean = false,
     val clipping: Boolean = false,
+    val locked: Boolean = false,
 )
 
-fun Layer.props() = LayerProps(name, opacity, visible, blendMode, alphaLock, clipping)
+fun Layer.props() = LayerProps(name, opacity, visible, blendMode, alphaLock, clipping, locked)
 
 fun Layer.setProps(p: LayerProps) {
     name = p.name; opacity = p.opacity; visible = p.visible
     blendMode = p.blendMode; alphaLock = p.alphaLock; clipping = p.clipping
+    locked = p.locked
 }
 
 /** Layer list as the UI sees it. */

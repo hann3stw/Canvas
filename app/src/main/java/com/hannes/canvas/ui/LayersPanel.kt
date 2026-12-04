@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -153,6 +155,7 @@ private fun LayerList(controller: CanvasController, s: LayersState) {
                     background = if (s.backgroundVisible) Color(s.backgroundColor) else Color(0xFFBDBDBD),
                     onSelect = { controller.selectLayer(info.id) },
                     onVisible = { controller.setLayerProps(info.id, info.props.copy(visible = it)) },
+                    onLock = { controller.toggleLayerLock(info.id) },
                     modifier = Modifier
                         .zIndex(if (dragging) 1f else 0f)
                         .graphicsLayer {
@@ -192,6 +195,7 @@ private fun LayerRow(
     background: Color,
     onSelect: () -> Unit,
     onVisible: (Boolean) -> Unit,
+    onLock: () -> Unit,
     modifier: Modifier,
 ) {
     val p = info.props
@@ -236,7 +240,15 @@ private fun LayerRow(
             }
         }
         if (p.alphaLock) {
-            Icon(Icons.Filled.Lock, stringResource(R.string.layer_alpha_lock), Modifier.size(16.dp), tint = Color.White)
+            Icon(Icons.Filled.Opacity, stringResource(R.string.layer_alpha_lock), Modifier.size(16.dp), tint = Color.White)
+        }
+        IconButton(onClick = onLock, modifier = Modifier.size(36.dp)) {
+            Icon(
+                if (p.locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                stringResource(R.string.layer_lock),
+                Modifier.size(18.dp),
+                tint = if (p.locked) Color.White else Color(0x66FFFFFF),
+            )
         }
         Checkbox(
             checked = p.visible,
@@ -339,6 +351,9 @@ private fun LayerOptions(controller: CanvasController, s: LayersState, info: Lay
             }
         }
 
+        OptionSwitch(R.string.layer_lock, R.string.layer_lock_desc, p.locked, true) {
+            controller.setLayerProps(info.id, p.copy(locked = it))
+        }
         OptionSwitch(R.string.layer_alpha_lock, R.string.layer_alpha_lock_desc, p.alphaLock, true) {
             controller.setLayerProps(info.id, p.copy(alphaLock = it))
         }
