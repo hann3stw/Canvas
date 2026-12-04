@@ -228,13 +228,13 @@ private fun TopBar(
                 if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
             Box {
-                Box {
                 BarIcon(Icons.Filled.FormatColorFill, stringResource(R.string.tool_fill), selected = tool == Tool.FILL) {
                     if (tool == Tool.FILL) fillOpen = true else controller.setTool(Tool.FILL)
                 }
                 if (fillOpen) FillOptionsPopup(controller) { fillOpen = false }
             }
-            BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
+            Box {
+                BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
                 if (layersOpen) LayersPopup(controller) { layersOpen = false }
             }
             Box(Modifier.padding(start = 6.dp, end = 6.dp)) {
