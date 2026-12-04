@@ -22,26 +22,118 @@ void main() { o = uColor; }
 """
 
     /**
-     * Composites one layer over the running result (uDst), optionally merging
-     * the in-progress stroke into the layer first. All colors premultiplied.
+     * Shared by the live composite and the bake: turns the stroke coverage into paint
+     * (wet edges, granulation, pigment variation, transparent glazing) and applies it
+     * to a layer pixel. All colors premultiplied.
      */
-    const val COMPOSITE_FS = """#version 300 es
-precision highp float;
-in vec2 vDoc;
-uniform sampler2D uDst;
-uniform sampler2D uLayer;
+    const val STROKE_LIB = """
 uniform sampler2D uStroke;
 uniform sampler2D uPred;
+uniform int uUsePred;
 uniform vec2 uDocSize;
-uniform float uOpacity;
-uniform int uMode;
 uniform int uStrokeMode;   // 0 none, 1 paint, 2 erase
 uniform vec4 uStrokeColor; // rgb straight color, a = stroke opacity
 uniform int uAlphaLock;
 uniform sampler2D uColorBuf; // per-dab stroke color (premultiplied), if uColorDyn == 1
 uniform int uColorDyn;
-out vec4 o;
+uniform int uMultiply;     // transparent pigment: colors mix subtractively with the layer
+uniform float uWetEdges;
+uniform float uEdgeRadius; // document px
+uniform float uGranulation;
+uniform float uTooth;      // dry media catch on the paper peaks
+uniform float uPigmentVar;
+uniform sampler2D uPaper;
+uniform float uPaperScale; // document px per paper tile
+uniform sampler2D uClouds;
+uniform float uCloudScale;
+uniform vec2 uNoiseOffset;
 
+float covAt(vec2 doc) {
+    vec2 uv = doc / uDocSize;
+    float c = texture(uStroke, uv).r;
+    if (uUsePred == 1) c = max(c, texture(uPred, uv).r);
+    return c;
+}
+
+float strokeAlpha(vec2 doc) {
+    float cov = covAt(doc);
+    float a = cov;
+    if (uWetEdges > 0.0) {
+        // neighbourhood: local plateau (max) and how much of it is covered (mean)
+        float sum = 0.0;
+        float mx = cov;
+        for (int i = 0; i < 8; i++) {
+            float ang = float(i) * 0.7853982 + 0.3926991;
+            vec2 dir = vec2(cos(ang), sin(ang));
+            float c1 = covAt(doc + dir * uEdgeRadius);
+            float c2 = covAt(doc + dir * (uEdgeRadius * 0.45));
+            sum += c1 + c2;
+            mx = max(mx, max(c1, c2));
+        }
+        if (mx <= 0.001) return 0.0;
+        float mean = sum / 16.0;
+        float rel = cov / mx;
+        float n = texture(uClouds, (doc + uNoiseOffset) / uCloudScale).r;
+        // the soft falloff dries into a crisp, slightly ragged boundary
+        float hp = texture(uPaper, doc / uPaperScale).r;
+        float t = 0.42 + uWetEdges * (0.3 * (n - 0.5) + 0.22 * (hp - 0.5));
+        float mask = smoothstep(t - 0.07, t + 0.07, rel);
+        // pigment flows outwards and dries darker at the rim
+        float rim = smoothstep(0.08, 0.5, 1.0 - mean / mx);
+        a = mx * mask * (1.0 - 0.35 * uWetEdges + 0.95 * uWetEdges * rim);
+    }
+    if (a <= 0.0) return 0.0;
+    if (uTooth > 0.0) {
+        // light touch: only the peaks take pigment; more pressure / more layers fill the valleys
+        float hp = texture(uPaper, doc / uPaperScale).r;
+        float depth = a * (2.6 - 1.4 * uTooth);
+        float m = smoothstep(0.88 - depth, 1.12 - depth, hp);
+        a *= mix(1.0, m * (0.6 + 0.5 * hp), uTooth);
+    }
+    if (uPigmentVar > 0.0) {
+        float n2 = texture(uClouds, (doc * 0.7 + uNoiseOffset.yx) / uCloudScale).r;
+        a *= mix(1.0, 0.45 + 1.1 * n2, uPigmentVar);
+    }
+    if (uGranulation > 0.0) {
+        float h = texture(uPaper, doc / uPaperScale).r;
+        a *= mix(1.0, 0.55 + 0.9 * (1.0 - h), uGranulation);
+    }
+    return clamp(a, 0.0, 1.0);
+}
+
+vec4 applyStroke(vec4 s, vec2 doc) {
+    float k = clamp(strokeAlpha(doc) * uStrokeColor.a, 0.0, 1.0);
+    if (k <= 0.0) return s;
+    if (uStrokeMode == 2) return s * (1.0 - k);
+    vec3 sc = uStrokeColor.rgb;
+    if (uColorDyn == 1) {
+        vec4 cb = texture(uColorBuf, doc / uDocSize);
+        if (cb.a > 0.002) sc = cb.rgb / cb.a;
+    }
+    vec3 lc = s.a > 0.0 ? s.rgb / s.a : vec3(1.0);
+    if (uAlphaLock == 1) {
+        vec3 nc = uMultiply == 1 ? lc * sc : sc;
+        s.rgb = s.a * mix(lc, nc, k);
+        return s;
+    }
+    if (uMultiply == 1) {
+        vec3 rgb = k * (1.0 - s.a) * sc + s.a * lc * (1.0 - k + k * sc);
+        return vec4(rgb, k + s.a - k * s.a);
+    }
+    return vec4(sc * k, k) + s * (1.0 - k);
+}
+"""
+
+    /** Composites one layer over the running result (uDst), merging the in-progress stroke into the current layer. */
+    const val COMPOSITE_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uDst;
+uniform sampler2D uLayer;
+uniform float uOpacity;
+uniform int uMode;
+out vec4 o;
+""" + STROKE_LIB + """
 float overlayCh(float s, float d) {
     return d <= 0.5 ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d);
 }
@@ -58,25 +150,7 @@ void main() {
     vec2 uv = vDoc / uDocSize;
     vec4 d = texture(uDst, uv);
     vec4 s = texture(uLayer, uv);
-    if (uStrokeMode != 0) {
-        // in-progress stroke plus the predicted tail (same coverage model, no double darkening)
-        float cov = max(texture(uStroke, uv).r, texture(uPred, uv).r);
-        float k = clamp(cov * uStrokeColor.a, 0.0, 1.0);
-        vec3 sc = uStrokeColor.rgb;
-        if (uColorDyn == 1) {
-            vec4 cb = texture(uColorBuf, uv);
-            if (cb.a > 0.002) sc = cb.rgb / cb.a;
-        }
-        if (uStrokeMode == 1) {
-            if (uAlphaLock == 1) {
-                s.rgb = sc * k * s.a + s.rgb * (1.0 - k);
-            } else {
-                s = vec4(sc * k, k) + s * (1.0 - k);
-            }
-        } else {
-            s *= (1.0 - k);
-        }
-    }
+    if (uStrokeMode != 0) s = applyStroke(s, vDoc);
     s *= uOpacity;
     if (uMode == 0) {
         o = s + d * (1.0 - s.a);
@@ -121,29 +195,20 @@ void main() {
     }
     float k = mod(floor(vDoc.x / 24.0) + floor(vDoc.y / 24.0), 2.0);
     vec3 bg = mix(vec3(0.78), vec3(0.92), k);
-    o = vec4(c.rgb + bg * (1.0 - c.a), 1.0);
+    vec3 rgb = c.rgb + bg * (1.0 - c.a);
+    o = vec4(rgb, 1.0);
 }
 """
 
-    /** Samples a coverage texture (stroke buffer) for baking into a layer. */
+    /** Bakes the finished stroke: reads a copy of the layer, writes the new layer pixels (no blending). */
     const val STROKE_BAKE_FS = """#version 300 es
 precision highp float;
 in vec2 vDoc;
-uniform sampler2D uStroke;
-uniform vec2 uDocSize;
-uniform vec4 uStrokeColor; // straight rgb, a = opacity
-uniform sampler2D uColorBuf;
-uniform int uColorDyn;
+uniform sampler2D uLayerCopy;
 out vec4 o;
+""" + STROKE_LIB + """
 void main() {
-    vec2 uv = vDoc / uDocSize;
-    float k = clamp(texture(uStroke, uv).r * uStrokeColor.a, 0.0, 1.0);
-    vec3 sc = uStrokeColor.rgb;
-    if (uColorDyn == 1) {
-        vec4 cb = texture(uColorBuf, uv);
-        if (cb.a > 0.002) sc = cb.rgb / cb.a;
-    }
-    o = vec4(sc * k, k);
+    o = applyStroke(texture(uLayerCopy, vDoc / uDocSize), vDoc);
 }
 """
 
@@ -153,6 +218,7 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec4 aDab;   // x, y, radius, alpha
 layout(location = 2) in float aAngle;
 layout(location = 3) in vec4 aColor; // r, g, b, wetness
+layout(location = 4) in float aRound; // per-dab roundness factor (pen tilt)
 uniform mat4 uMvp;
 uniform float uRoundness;
 out vec2 vLocal;
@@ -164,7 +230,7 @@ out vec4 vColor;
 void main() {
     vec2 c = aPos * 2.0 - 1.0;
     float r = aDab.z;
-    vec2 radii = vec2(r, max(r * uRoundness, 0.5));
+    vec2 radii = vec2(r, max(r * uRoundness * aRound, 0.5));
     vec2 ext = radii + 1.0;          // one extra pixel for anti-aliasing
     vLocal = c * ext / radii;
     vec2 q = c * ext;
@@ -199,7 +265,8 @@ uniform int uGrainFollow;  // tile scales with the dab radius
 uniform vec2 uGrainRot;    // cos, sin
 uniform vec2 uGrainOffset; // document px
 uniform float uBoost;      // saturation of shape x grain (dense Procreate spacing)
-uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color
+uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color, 3 smudge
+uniform vec2 uDelta;    // smudge: offset to the previous dab (document px)
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
@@ -232,6 +299,11 @@ void main() {
     } else if (uOutMode == 1) {
         float a = c * uColor.a;
         o = vec4(uColor.rgb * a, a);
+    } else if (uOutMode == 3) {
+        // smudge: drag the paint from the previous dab position (uLayer = copy of the layer)
+        vec4 here = texture(uLayer, vDocPos / uDocSize);
+        vec4 src = texture(uLayer, (vDocPos - uDelta) / uDocSize);
+        o = mix(here, src, clamp(c * uColor.a, 0.0, 1.0));
     } else {
         vec3 col = vColor.rgb;
         if (vColor.a > 0.0) {

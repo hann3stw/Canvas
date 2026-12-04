@@ -222,4 +222,28 @@
     <string name="detected_gesture">Erkannt: %1$s (#%2$d)</string>
     <string name="no_gesture_yet">Noch keine Geste erkannt</string>
     <string name="move_events">Bewegungs-Events (nicht gelistet): %1$d</string>
+    <!-- Paper -->
+    <string name="paper">Papier</string>
+    <string name="paper_hint">Bleistift, Kohle und Kreide bleiben an der Papierstruktur hängen, Aquarell setzt sich darin ab.</string>
+    <string name="paper_smooth">Glatt</string>
+    <string name="paper_drawing">Zeichenpapier</string>
+    <string name="paper_watercolor">Aquarellpapier</string>
+    <string name="paper_canvas">Leinwand</string>
+    <!-- Material, smudge -->
+    <string name="tool_smudge">Verwischen</string>
+    <string name="smudge_library">Wischpinsel</string>
+    <string name="brush_blender">Wischer</string>
+    <string name="feedback_smudge">Verwischen</string>
+    <string name="tab_medium">Material</string>
+    <string name="medium_hint">Wie sich der Pinsel wie ein echtes Material auf dem Papier verhält (Papier im Aktionen-Menü wählen).</string>
+    <string name="section_dry_media">Trockene Medien (Bleistift, Kohle, Kreide)</string>
+    <string name="section_wet_media">Nasse Medien (Aquarell, Tusche, Marker)</string>
+    <string name="param_paper_tooth">Papierkorn</string>
+    <string name="param_paper_tooth_desc">Leichter Druck trifft nur die Spitzen des Papiers, mehr Druck füllt die Vertiefungen.</string>
+    <string name="param_wet_edges">Nasse Ränder</string>
+    <string name="param_granulation">Granulation</string>
+    <string name="param_pigment_variation">Pigmentschwankung</string>
+    <string name="param_transparent">Lasierende Farbe</string>
+    <string name="param_transparent_desc">Überlappende Farben mischen sich wie Lasuren (Gelb über Blau ergibt Grün).</string>
+    <string name="param_tilt_roundness">Neigung → flache Spitze</string>
 </resources>

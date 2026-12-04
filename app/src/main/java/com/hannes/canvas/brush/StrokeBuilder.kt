@@ -19,7 +19,7 @@ data class InputPoint(
     val timeMs: Double,
 )
 
-/** Packed list of dabs: x, y, radius, alpha, angle, red, green, blue, wetness. */
+/** Packed list of dabs: x, y, radius, alpha, angle, red, green, blue, wetness, roundness factor. */
 class DabBuffer(initial: Int = 256) {
     var data = FloatArray(initial * STRIDE)
         private set
@@ -28,12 +28,12 @@ class DabBuffer(initial: Int = 256) {
 
     fun add(
         x: Float, y: Float, r: Float, a: Float, angle: Float,
-        cr: Float = 0f, cg: Float = 0f, cb: Float = 0f, wet: Float = 0f,
+        cr: Float = 0f, cg: Float = 0f, cb: Float = 0f, wet: Float = 0f, round: Float = 1f,
     ) {
         val o = count * STRIDE
         if (o + STRIDE > data.size) data = data.copyOf(data.size * 2)
         data[o] = x; data[o + 1] = y; data[o + 2] = r; data[o + 3] = a; data[o + 4] = angle
-        data[o + 5] = cr; data[o + 6] = cg; data[o + 7] = cb; data[o + 8] = wet
+        data[o + 5] = cr; data[o + 6] = cg; data[o + 7] = cb; data[o + 8] = wet; data[o + 9] = round
         count++
     }
 
@@ -44,7 +44,7 @@ class DabBuffer(initial: Int = 256) {
         b.count = count
     }
 
-    companion object { const val STRIDE = 9 }
+    companion object { const val STRIDE = 10 }
 }
 
 /**
@@ -184,7 +184,7 @@ class StrokeBuilder {
             var a = histA[i] * (1f - b.taperOpacity.coerceIn(0f, 1f) * (1f - f))
             r = max(0.35f, r)
             if (r < 1f) { a *= r * r; r = 1f }
-            result.add(d[o], d[o + 1], r, min(1f, a), d[o + 4], d[o + 5], d[o + 6], d[o + 7], d[o + 8])
+            result.add(d[o], d[o + 1], r, min(1f, a), d[o + 4], d[o + 5], d[o + 6], d[o + 7], d[o + 8], d[o + 9])
         }
         return result
     }
@@ -367,6 +367,8 @@ class StrokeBuilder {
                 dy += (nextRandom() - 0.5f) * 2f * b.scatter * r * 2f
             }
             var angle = Math.toRadians(b.angle.toDouble()).toFloat()
+            // tilted pen: the tip touches with its side, an ellipse along the pen
+            val round = if (b.tiltRoundness > 0f) (1f - b.tiltRoundness.coerceIn(0f, 0.95f) * tiltN * tiltN) else 1f
             when (b.rotationMode) {
                 RotationMode.DIRECTION -> angle += state.dir
                 RotationMode.PEN -> angle += orientation
@@ -382,7 +384,7 @@ class StrokeBuilder {
                 aa *= rr * rr
                 rr = 1f
             }
-            out.add(dx, dy, rr, min(1f, aa), angle, tmpRgb[0], tmpRgb[1], tmpRgb[2], wet)
+            out.add(dx, dy, rr, min(1f, aa), angle, tmpRgb[0], tmpRgb[1], tmpRgb[2], wet, round)
             if (!predicting) record(r, a)
         }
     }
@@ -393,7 +395,7 @@ class StrokeBuilder {
         val d = out.data
         val so = o * DabBuffer.STRIDE
         val i = history.count
-        history.add(d[so], d[so + 1], d[so + 2], d[so + 3], d[so + 4], d[so + 5], d[so + 6], d[so + 7], d[so + 8])
+        history.add(d[so], d[so + 1], d[so + 2], d[so + 3], d[so + 4], d[so + 5], d[so + 6], d[so + 7], d[so + 8], d[so + 9])
         if (i >= histR.size) {
             histR = histR.copyOf(histR.size * 2)
             histA = histA.copyOf(histA.size * 2)

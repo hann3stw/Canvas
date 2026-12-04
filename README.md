@@ -20,6 +20,8 @@ Procreate-style drawing app for Android (optimized for Samsung Galaxy Tab S8 + S
 - [x] Phase 2 – brush engine (shape + grain textures), 10 built-in brushes, brush editor with image import, favorites
 - [x] Procreate brush import – `.brushset` / `.brush` via the library button or "Open with Canvas"; imported as brush sets with
       shape/grain, dynamics, pressure curves, taper, color jitter and wet mix (Procreate's bundled textures are approximated)
+- [x] Realistic materials – paper choice (smooth, drawing, watercolor, canvas) with paper tooth for dry media,
+      wet edges / granulation / pigment variation / transparent glazing for wet media, tilt shading, smudge tool
 - [ ] Phase 3 – layers
 - [ ] Phase 4 – color picker, selection, transform, fill
 - [ ] Phase 5 – reference images

@@ -59,7 +59,7 @@ class GrayImage(val width: Int, val height: Int, val data: ByteArray)
  */
 object BrushTextures {
     private var dir: File? = null
-    private val cache = HashMap<String, GrayTexture>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, GrayTexture>()
 
     const val SHAPE_SIZE = 256
     const val GRAIN_SIZE = 512
@@ -88,6 +88,7 @@ object BrushTextures {
         val t = when {
             id.startsWith("tex:") -> generateShape(id)
             id.startsWith("grain:") -> generateGrain(id)
+            id.startsWith("paper:") -> generatePaper(id)
             id.startsWith("img:") -> loadImported(id)
             else -> null
         } ?: return null
@@ -336,6 +337,99 @@ object BrushTextures {
                     m
                 }
             }
+            else -> null
+        }
+    }
+
+    // ------------------------------------------------------------ paper
+
+    const val PAPER_SIZE = 512
+
+    /** Maps values to a uniform distribution, so paper tooth fills in linearly with pressure. */
+    private fun equalize(v: FloatArray): FloatArray {
+        val idx = v.indices.sortedBy { v[it] }
+        val out = FloatArray(v.size)
+        val n = (v.size - 1).coerceAtLeast(1).toFloat()
+        for ((rank, i) in idx.withIndex()) out[i] = rank / n
+        return out
+    }
+
+    private fun field(size: Int, f: (u: Float, v: Float) -> Float): FloatArray {
+        val out = FloatArray(size * size)
+        for (y in 0 until size) for (x in 0 until size) out[y * size + x] = f((x + 0.5f) / size, (y + 0.5f) / size)
+        return out
+    }
+
+    /** Tileable cellular noise: distance to the nearest of jittered points on a cells x cells grid. */
+    private fun worley(seed: Int, cells: Int, u: Float, v: Float, pts: FloatArray): Float {
+        val gx = u * cells; val gy = v * cells
+        val cx = floor(gx).toInt(); val cy = floor(gy).toInt()
+        var best = 9f
+        for (j in -1..1) for (i in -1..1) {
+            val ix = cx + i; val iy = cy + j
+            val k = (Math.floorMod(iy, cells) * cells + Math.floorMod(ix, cells)) * 2
+            val px = ix + pts[k]; val py = iy + pts[k + 1]
+            val d = (px - gx) * (px - gx) + (py - gy) * (py - gy)
+            if (d < best) best = d
+        }
+        return sqrt(best)
+    }
+
+    private fun toTexture(id: String, size: Int, v: FloatArray) =
+        GrayTexture(id, size, ByteArray(v.size) { (v[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() })
+
+    private fun generatePaper(id: String): GrayTexture? {
+        val n = PAPER_SIZE
+        return when (id) {
+            "paper:smooth" -> toTexture(id, n, equalize(field(n) { u, v -> fbm(71, 128, 2, u, v, 0.6f) }))
+            "paper:drawing" -> {
+                // fine tooth plus a few pressed-in fibers
+                val h = field(n) { u, v -> 0.65f * fbm(81, 128, 2, u, v, 0.6f) + 0.35f * fbm(82, 32, 3, u, v, 0.5f) }
+                val rnd = java.util.Random(83)
+                repeat(500) {
+                    var x = rnd.nextFloat() * n; var y = rnd.nextFloat() * n
+                    val a = rnd.nextFloat() * PI.toFloat() * 2f
+                    val len = 10 + rnd.nextInt(40)
+                    val dv = (rnd.nextFloat() - 0.4f) * 0.25f
+                    var dir = a
+                    for (s in 0 until len) {
+                        dir += (rnd.nextFloat() - 0.5f) * 0.3f
+                        x += cos(dir); y += sin(dir)
+                        val i = Math.floorMod(y.toInt(), n) * n + Math.floorMod(x.toInt(), n)
+                        h[i] += dv
+                    }
+                }
+                toTexture(id, n, equalize(h))
+            }
+            "paper:watercolor" -> {
+                // cold-pressed: rounded bumps of different size
+                val cells = 64
+                val rnd = java.util.Random(91)
+                val pts = FloatArray(cells * cells * 2) { rnd.nextFloat() }
+                val cells2 = 128
+                val pts2 = FloatArray(cells2 * cells2 * 2) { rnd.nextFloat() }
+                val h = field(n) { u, v ->
+                    val warpU = u + (fbm(92, 16, 2, u, v) - 0.5f) * 0.012f
+                    val warpV = v + (fbm(93, 16, 2, u, v) - 0.5f) * 0.012f
+                    val b1 = 1f - smooth(0f, 0.9f, worley(94, cells, warpU, warpV, pts))
+                    val b2 = 1f - smooth(0f, 0.9f, worley(95, cells2, u, v, pts2))
+                    0.45f * b1 + 0.2f * b2 + 0.35f * fbm(96, 32, 3, u, v)
+                }
+                toTexture(id, n, equalize(h))
+            }
+            "paper:canvas" -> {
+                val threads = 40
+                val h = field(n) { u, v ->
+                    val tx = u * threads; val ty = v * threads
+                    val fx = tx - floor(tx); val fy = ty - floor(ty)
+                    val px = sin(fx * PI.toFloat()); val py = sin(fy * PI.toFloat())
+                    val over = (floor(tx).toInt() + floor(ty).toInt()) % 2 == 0
+                    val w = if (over) px * (0.55f + 0.45f * sqrt(py)) else py * (0.55f + 0.45f * sqrt(px))
+                    0.8f * w + 0.2f * fbm(97, 64, 3, u, v)
+                }
+                toTexture(id, n, equalize(h))
+            }
+            "paper:clouds" -> build(id, 256) { u, v -> smooth(0.2f, 0.8f, fbm(101, 4, 5, u, v, 0.55f)) }
             else -> null
         }
     }

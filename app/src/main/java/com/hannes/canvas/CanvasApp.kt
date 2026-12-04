@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.LocaleManager
 import com.hannes.canvas.brush.BrushLibrary
 import com.hannes.canvas.brush.BrushTextures
+import com.hannes.canvas.brush.PaperType
 import com.hannes.canvas.settings.AppLanguage
 import com.hannes.canvas.settings.LocaleHelper
 import com.hannes.canvas.settings.SettingsRepository
@@ -24,7 +25,7 @@ class CanvasApp : Application() {
         brushes = BrushLibrary(this)
         // Generate the procedural brush textures up front so the first stroke doesn't stall.
         Thread({
-            (BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
+            (listOf(PaperType.CLOUDS) + PaperType.entries.map { it.texture } + BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
         }, "BrushTextures").apply { priority = Thread.MIN_PRIORITY }.start()
         controller = CanvasController(this, settings, brushes)
         syncLanguage()

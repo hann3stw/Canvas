@@ -95,13 +95,14 @@ fun BrushLibraryPopup(
     val tool by controller.tool.collectAsState()
     val brush by controller.brush.collectAsState()
     val eraser by controller.eraserBrush.collectAsState()
+    val smudge by controller.smudgeBrush.collectAsState()
     val smoothingOverride by controller.smoothingOverride.collectAsState()
     val all by library.brushes.collectAsState()
     val sets by library.brushSets.collectAsState()
     val favIds by library.favorites.collectAsState()
     val chosenSet by controller.librarySet.collectAsState()
     val importing by controller.importing.collectAsState()
-    val current = if (tool == Tool.ERASER) eraser else brush
+    val current = when (tool) { Tool.ERASER -> eraser; Tool.SMUDGE -> smudge; Tool.BRUSH -> brush }
 
     val setId = chosenSet?.takeIf { id -> id == BrushLibrary.SET_FAVORITES || sets.any { it.id == id } }
         ?: library.setOf(current.id)
@@ -117,7 +118,13 @@ fun BrushLibraryPopup(
     PanelPopup(onDismiss) {
         Column(Modifier.width(600.dp).padding(12.dp)) {
             Text(
-                stringResource(if (tool == Tool.ERASER) R.string.eraser_library else R.string.brush_library),
+                stringResource(
+                    when (tool) {
+                        Tool.ERASER -> R.string.eraser_library
+                        Tool.SMUDGE -> R.string.smudge_library
+                        Tool.BRUSH -> R.string.brush_library
+                    }
+                ),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),

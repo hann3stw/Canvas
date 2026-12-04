@@ -9,6 +9,7 @@ import android.os.Looper
 import androidx.annotation.StringRes
 import com.hannes.canvas.R
 import com.hannes.canvas.brush.Brush
+import com.hannes.canvas.brush.PaperType
 import com.hannes.canvas.brush.BrushLibrary
 import com.hannes.canvas.brush.BuiltinBrushes
 import com.hannes.canvas.brush.procreate.AndroidPngDecoder
@@ -26,7 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.sqrt
 
-enum class Tool { BRUSH, ERASER }
+enum class Tool { BRUSH, ERASER, SMUDGE }
 
 /** Short on-screen message describing the action that was triggered. */
 data class Feedback(
@@ -70,6 +71,15 @@ class CanvasController(
     val brush: StateFlow<Brush> = _brush.asStateFlow()
     private val _eraserBrush = MutableStateFlow(library.byId(BuiltinBrushes.DEFAULT_ERASER) ?: BuiltinBrushes.hardEraser)
     val eraserBrush: StateFlow<Brush> = _eraserBrush.asStateFlow()
+    private val _smudgeBrush = MutableStateFlow(library.byId(BuiltinBrushes.DEFAULT_SMUDGE) ?: BuiltinBrushes.blender)
+    val smudgeBrush: StateFlow<Brush> = _smudgeBrush.asStateFlow()
+
+    /** The brush the given tool paints with. */
+    fun brushFor(tool: Tool): Brush = when (tool) {
+        Tool.BRUSH -> _brush.value
+        Tool.ERASER -> _eraserBrush.value
+        Tool.SMUDGE -> _smudgeBrush.value
+    }
 
     /** Size (px) and opacity per tool+brush, like Procreate remembers them. */
     private val sizes = HashMap<String, Float>()
@@ -115,7 +125,15 @@ class CanvasController(
     val viewScale: StateFlow<Float> = _viewScale.asStateFlow()
     fun setViewScale(s: Float) { _viewScale.value = s }
 
-    val currentBrush: Brush get() = if (_tool.value == Tool.ERASER) _eraserBrush.value else _brush.value
+    /** Paper of the current canvas. */
+    private val _paper = MutableStateFlow(PaperType.DEFAULT)
+    val paper: StateFlow<PaperType> = _paper.asStateFlow()
+    fun setPaper(p: PaperType) {
+        _paper.value = p
+        prefs.edit().putString("paper", p.name).apply()
+    }
+
+    val currentBrush: Brush get() = brushFor(_tool.value)
 
     init {
         restoreState()
@@ -126,6 +144,8 @@ class CanvasController(
                     ?: library.byId(BuiltinBrushes.DEFAULT_BRUSH) ?: BuiltinBrushes.ink
                 _eraserBrush.value = library.byId(_eraserBrush.value.id)
                     ?: library.byId(BuiltinBrushes.DEFAULT_ERASER) ?: BuiltinBrushes.hardEraser
+                _smudgeBrush.value = library.byId(_smudgeBrush.value.id)
+                    ?: library.byId(BuiltinBrushes.DEFAULT_SMUDGE) ?: BuiltinBrushes.blender
                 loadSliders()
             }
         }
@@ -135,12 +155,12 @@ class CanvasController(
 
     /** Size the given tool would draw with right now (also for the hold-to-erase shortcut). */
     fun sizeFor(tool: Tool): Float {
-        val b = if (tool == Tool.ERASER) _eraserBrush.value else _brush.value
+        val b = brushFor(tool)
         return (sizes[key(tool, b)] ?: b.defaultSize).coerceIn(b.minSize, b.maxSize)
     }
 
     fun opacityFor(tool: Tool): Float {
-        val b = if (tool == Tool.ERASER) _eraserBrush.value else _brush.value
+        val b = brushFor(tool)
         return opacities[key(tool, b)] ?: b.defaultOpacity
     }
 
@@ -156,7 +176,11 @@ class CanvasController(
     }
 
     fun selectBrush(b: Brush) {
-        if (_tool.value == Tool.ERASER) _eraserBrush.value = b else _brush.value = b
+        when (_tool.value) {
+            Tool.BRUSH -> _brush.value = b
+            Tool.ERASER -> _eraserBrush.value = b
+            Tool.SMUDGE -> _smudgeBrush.value = b
+        }
         _smoothingOverride.value = null
         loadSliders()
         scheduleSave()
@@ -225,6 +249,7 @@ class CanvasController(
             .putString("tool", _tool.value.name)
             .putString("brush", _brush.value.id)
             .putString("eraser", _eraserBrush.value.id)
+            .putString("smudge", _smudgeBrush.value.id)
             .putString("sizes", encodeMap(sizes))
             .putString("opacities", encodeMap(opacities))
             .putInt("color", _color.value)
@@ -236,6 +261,8 @@ class CanvasController(
     private fun restoreState() {
         library.byId(prefs.getString("brush", null))?.let { _brush.value = it }
         library.byId(prefs.getString("eraser", null))?.let { _eraserBrush.value = it }
+        library.byId(prefs.getString("smudge", null))?.let { _smudgeBrush.value = it }
+        _paper.value = PaperType.of(prefs.getString("paper", null))
         _tool.value = runCatching { Tool.valueOf(prefs.getString("tool", "BRUSH")!!) }.getOrDefault(Tool.BRUSH)
         decodeMap(prefs.getString("sizes", null), sizes)
         decodeMap(prefs.getString("opacities", null), opacities)
@@ -355,7 +382,7 @@ class CanvasController(
             show(R.string.error_no_favorites)
             return
         }
-        if (_tool.value == Tool.ERASER) setTool(Tool.BRUSH)
+        if (_tool.value != Tool.BRUSH) setTool(Tool.BRUSH)
         val i = favs.indexOfFirst { it.id == _brush.value.id }
         selectBrush(favs[(i + 1) % favs.size])
         showBrush(_brush.value)

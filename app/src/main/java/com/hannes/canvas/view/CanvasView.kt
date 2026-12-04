@@ -194,6 +194,7 @@ class CanvasView(
         engine.viewMatrix = v
         viewMatrix.invert(inverse)
         controller.setViewScale(kotlin.math.hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y]))
+        viewRotation = kotlin.math.atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X])
         requestRedraw()
     }
 
@@ -319,7 +320,7 @@ class CanvasView(
                 pick(e.getX(idx), e.getY(idx))
             }
             StrokeMode.DRAW -> {
-                val brush = if (tool == Tool.ERASER) controller.eraserBrush.value else controller.brush.value
+                val brush = controller.brushFor(tool)
                 val size = if (tool == controller.tool.value) controller.size.value else controller.sizeFor(tool)
                 val opacity = if (tool == controller.tool.value) controller.opacity.value else controller.opacityFor(tool)
                 if (hold && tool == Tool.ERASER) controller.show(R.string.feedback_eraser)
@@ -327,12 +328,17 @@ class CanvasView(
                 val jitteredDepth = brush.grainDepth * (1f - rnd.nextFloat() * brush.grainDepthJitter.coerceIn(0f, 1f))
                 style = StrokeStyle(
                     erase = tool == Tool.ERASER,
+                    smudge = tool == Tool.SMUDGE,
                     color = controller.color.value,
                     opacity = opacity,
                     brush = brush,
                     grainOffsetX = if (brush.grainOffsetJitter) rnd.nextFloat() * 4096f else 0f,
                     grainOffsetY = if (brush.grainOffsetJitter) rnd.nextFloat() * 4096f else 0f,
                     grainDepth = jitteredDepth,
+                    paper = controller.paper.value,
+                    sizePx = size,
+                    noiseX = rnd.nextFloat() * 4096f,
+                    noiseY = rnd.nextFloat() * 4096f,
                 )
                 strokeBuilder.begin(
                     brush, size, controller.smoothingOverride.value,
@@ -411,6 +417,11 @@ class CanvasView(
         lastPoint = p
     }
 
+    /** Direction the pen points to in document space (radians, 0 = +x). */
+    private fun docOrientation(o: Float): Float = o - (Math.PI / 2).toFloat() - viewRotation
+
+    private var viewRotation = 0f
+
     private fun mapPressure(p: Float) = controller.settings.current.pressureCurve.map(p)
 
     private fun historicalPoint(e: MotionEvent, i: Int, h: Int): InputPoint {
@@ -419,7 +430,7 @@ class CanvasView(
             d[0], d[1],
             mapPressure(e.getHistoricalPressure(i, h)),
             e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h),
-            e.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, i, h),
+            docOrientation(e.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, i, h)),
             e.getHistoricalEventTimeNanos(h) / 1_000_000.0,
         )
     }
@@ -430,7 +441,7 @@ class CanvasView(
             d[0], d[1],
             mapPressure(e.getPressure(i)),
             e.getAxisValue(MotionEvent.AXIS_TILT, i),
-            e.getAxisValue(MotionEvent.AXIS_ORIENTATION, i),
+            docOrientation(e.getAxisValue(MotionEvent.AXIS_ORIENTATION, i)),
             e.eventTimeNanos / 1_000_000.0,
         )
     }
@@ -497,6 +508,8 @@ class CanvasView(
     }
 
     fun redraw() = requestRedraw()
+
+
 
     fun release() {
         buttonDetector.reset()

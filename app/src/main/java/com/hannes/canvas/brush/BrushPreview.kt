@@ -41,36 +41,117 @@ object BrushPreview {
         return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888)
     }
 
-    /** Stroke coverage 0..1 per pixel (pure, testable). */
-    fun coverage(brush: Brush, width: Int, height: Int, sizePx: Float): FloatArray {
-        val cov = FloatArray(width * height)
-        val builder = StrokeBuilder()
-        val dabs = DabBuffer(512)
-        builder.begin(brush, sizePx, 0f)
+    /** The default preview path: an S-curve with a pressure swell. */
+    fun sCurve(width: Int, height: Int, sizePx: Float): List<InputPoint> {
         val margin = sizePx * 0.6f + 6f
         val n = 90
-        var last: InputPoint? = null
-        for (i in 0..n) {
+        return (0..n).map { i ->
             val t = i / n.toFloat()
             val x = margin + (width - 2 * margin) * t
             val y = height / 2f + sin(t * 2f * PI.toFloat()) * (height / 2f - margin) * 0.55f
             val pressure = (sin(t * PI.toFloat()) * 1.05f).coerceIn(0.05f, 1f)
-            val p = InputPoint(x, y, pressure, 0.35f, (t * 1.2f), i * 6.0)
-            builder.add(p, dabs)
-            last = p
+            InputPoint(x, y, pressure, 0.35f, (t * 1.2f), i * 6.0)
         }
-        builder.end(last, dabs)
+    }
+
+    /** Stroke alpha 0..1 per pixel including the material effects (pure, testable). */
+    fun coverage(
+        brush: Brush, width: Int, height: Int, sizePx: Float,
+        paper: PaperType = PaperType.DRAWING,
+        path: List<InputPoint> = sCurve(width, height, sizePx),
+        seed: Int = 1234567,
+    ): FloatArray {
+        val cov = FloatArray(width * height)
+        val builder = StrokeBuilder()
+        val dabs = DabBuffer(512)
+        builder.begin(brush, sizePx, 0f, seed = seed)
+        for (p in path) builder.add(p, dabs)
+        builder.end(path.lastOrNull(), dabs)
+        val final = if (builder.needsEndTaper) builder.finishedStroke() else dabs
 
         val shape = BrushTextures.get(brush.shape)
         val grain = if (brush.grainDepth > 0f) BrushTextures.get(brush.grain) else null
-        for (i in 0 until dabs.count) {
+        for (i in 0 until final.count) {
             val o = i * DabBuffer.STRIDE
+            val d = final.data
             stamp(
                 cov, width, height, brush, shape, grain,
-                dabs.data[o], dabs.data[o + 1], dabs.data[o + 2], dabs.data[o + 3], dabs.data[o + 4],
+                d[o], d[o + 1], d[o + 2], d[o + 3], d[o + 4], d[o + 9],
             )
         }
-        return cov
+        return applyMedium(cov, width, height, brush, sizePx, paper, (seed and 0xFFF).toFloat())
+    }
+
+    /** CPU version of strokeAlpha() in Shaders.STROKE_LIB. */
+    private fun applyMedium(
+        cov: FloatArray, w: Int, h: Int, b: Brush, sizePx: Float, paper: PaperType, noiseOff: Float,
+    ): FloatArray {
+        val wet = b.wetEdges.coerceIn(0f, 1f)
+        val gran = b.granulation.coerceIn(0f, 1f) * paper.tooth
+        val pv = b.pigmentVariation.coerceIn(0f, 1f)
+        val tooth = (b.paperTooth * paper.tooth).coerceIn(0f, 1f)
+        if (wet <= 0f && gran <= 0f && pv <= 0f && tooth <= 0f) return cov
+        val clouds = BrushTextures.get(PaperType.CLOUDS)
+        val paperTex = BrushTextures.get(paper.texture)
+        val cloudScale = PaperType.CLOUDS_SCALE * 256f
+        val paperScale = paper.scale * BrushTextures.PAPER_SIZE
+        val radius = (sizePx * 0.16f).coerceIn(2f, 36f)
+        fun at(x: Float, y: Float): Float {
+            val xi = (x).toInt(); val yi = (y).toInt()
+            if (xi < 0 || yi < 0 || xi >= w || yi >= h) return 0f
+            return cov[yi * w + xi]
+        }
+        val dirs = Array(8) { i ->
+            val a = i * 0.7853982f + 0.3926991f
+            floatArrayOf(cos(a), sin(a))
+        }
+        val out = FloatArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val px = x + 0.5f; val py = y + 0.5f
+            val c = cov[y * w + x]
+            var a = c
+            if (wet > 0f) {
+                var sum = 0f
+                var mx = c
+                for (d in dirs) {
+                    val c1 = at(px + d[0] * radius, py + d[1] * radius)
+                    val c2 = at(px + d[0] * radius * 0.45f, py + d[1] * radius * 0.45f)
+                    sum += c1 + c2
+                    mx = max(mx, max(c1, c2))
+                }
+                if (mx <= 0.001f) continue
+                val mean = sum / 16f
+                val rel = c / mx
+                val n = clouds?.sample((px + noiseOff) / cloudScale, (py + noiseOff) / cloudScale, wrap = true) ?: 0.5f
+                val hp = paperTex?.sample(px / paperScale, py / paperScale, wrap = true) ?: 0.5f
+                val t = 0.42f + wet * (0.3f * (n - 0.5f) + 0.22f * (hp - 0.5f))
+                val mask = smoothstep(t - 0.07f, t + 0.07f, rel)
+                val rim = smoothstep(0.08f, 0.5f, 1f - mean / mx)
+                a = mx * mask * (1f - 0.35f * wet + 0.95f * wet * rim)
+            }
+            if (a <= 0f) continue
+            if (tooth > 0f && paperTex != null) {
+                val hp = paperTex.sample(px / paperScale, py / paperScale, wrap = true)
+                val depth = a * (2.6f - 1.4f * tooth)
+                val m = smoothstep(0.88f - depth, 1.12f - depth, hp)
+                a *= 1f + (m * (0.6f + 0.5f * hp) - 1f) * tooth
+            }
+            if (pv > 0f) {
+                val n2 = clouds?.sample((px * 0.7f + noiseOff) / cloudScale, (py * 0.7f + noiseOff) / cloudScale, wrap = true) ?: 0.5f
+                a *= 1f + (0.45f + 1.1f * n2 - 1f) * pv
+            }
+            if (gran > 0f && paperTex != null) {
+                val hh = paperTex.sample(px / paperScale, py / paperScale, wrap = true)
+                a *= 1f + (0.55f + 0.9f * (1f - hh) - 1f) * gran
+            }
+            out[y * w + x] = a.coerceIn(0f, 1f)
+        }
+        return out
+    }
+
+    private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
+        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /** Bitmap of a shape or grain texture for the pickers (white = paint). */
@@ -100,10 +181,10 @@ object BrushPreview {
 
     private fun stamp(
         cov: FloatArray, w: Int, h: Int, b: Brush, shape: GrayTexture?, grain: GrayTexture?,
-        cx: Float, cy: Float, r: Float, alpha: Float, angle: Float,
+        cx: Float, cy: Float, r: Float, alpha: Float, angle: Float, round: Float,
     ) {
         val rx = r
-        val ry = max(r * b.roundness.coerceIn(0.05f, 1f), 0.5f)
+        val ry = max(r * b.roundness.coerceIn(0.05f, 1f) * round, 0.5f)
         val ext = max(rx, ry) + 1f
         val x0 = max(0, floor(cx - ext).toInt())
         val x1 = min(w - 1, (cx + ext).toInt() + 1)

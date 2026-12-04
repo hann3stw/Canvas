@@ -86,6 +86,7 @@ private enum class EditorTab(val label: Int) {
     STROKE(R.string.tab_stroke),
     SHAPE(R.string.tab_shape),
     GRAIN(R.string.tab_grain),
+    MEDIUM(R.string.tab_medium),
     TAPER(R.string.tab_taper),
     DYNAMICS(R.string.tab_dynamics),
     COLOR(R.string.tab_color),
@@ -166,6 +167,7 @@ fun BrushEditorScreen(library: BrushLibrary, brushId: String, onBack: () -> Unit
                             EditorTab.STROKE -> StrokeTab(draft, set)
                             EditorTab.SHAPE -> ShapeTab(draft, set)
                             EditorTab.GRAIN -> GrainTab(draft, set)
+                            EditorTab.MEDIUM -> MediumTab(draft, set)
                             EditorTab.TAPER -> TaperTab(draft, set)
                             EditorTab.DYNAMICS -> DynamicsTab(draft, set)
                             EditorTab.COLOR -> ColorTab(draft, set)
@@ -277,6 +279,21 @@ private fun GrainTab(b: Brush, set: (Brush) -> Unit) {
 }
 
 @Composable
+private fun MediumTab(b: Brush, set: (Brush) -> Unit) {
+    Hint(R.string.medium_hint)
+    Section(R.string.section_dry_media)
+    PercentSlider(R.string.param_paper_tooth, b.paperTooth, 0f, 1f) { set(b.copy(paperTooth = it)) }
+    Hint(R.string.param_paper_tooth_desc)
+    Section(R.string.section_wet_media)
+    PercentSlider(R.string.param_wet_edges, b.wetEdges, 0f, 1f) { set(b.copy(wetEdges = it)) }
+    PercentSlider(R.string.param_granulation, b.granulation, 0f, 1f) { set(b.copy(granulation = it)) }
+    PercentSlider(R.string.param_pigment_variation, b.pigmentVariation, 0f, 1f) { set(b.copy(pigmentVariation = it)) }
+    SwitchRow(R.string.param_transparent, R.string.param_transparent_desc, b.transparentPigment) {
+        set(b.copy(transparentPigment = it))
+    }
+}
+
+@Composable
 private fun TaperTab(b: Brush, set: (Brush) -> Unit) {
     Hint(R.string.taper_hint)
     PercentSlider(R.string.param_taper_start, b.taperStart, 0f, 1f) { set(b.copy(taperStart = it)) }
@@ -332,6 +349,7 @@ private fun DynamicsTab(b: Brush, set: (Brush) -> Unit) {
     PercentSlider(R.string.param_pressure_opacity, b.pressureOpacity, 0f, 1f) { set(b.copy(pressureOpacity = it)) }
     PercentSlider(R.string.param_tilt_size, b.tiltSize, 0f, 3f) { set(b.copy(tiltSize = it)) }
     PercentSlider(R.string.param_tilt_opacity, b.tiltOpacity, 0f, 1f) { set(b.copy(tiltOpacity = it)) }
+    PercentSlider(R.string.param_tilt_roundness, b.tiltRoundness, 0f, 1f) { set(b.copy(tiltRoundness = it)) }
     PercentSlider(R.string.param_size_jitter, b.sizeJitter, 0f, 1f) { set(b.copy(sizeJitter = it)) }
     PercentSlider(R.string.param_opacity_jitter, b.opacityJitter, 0f, 1f) { set(b.copy(opacityJitter = it)) }
     PercentSlider(R.string.param_speed_size, b.speedSize, 0f, 1f) { set(b.copy(speedSize = it)) }

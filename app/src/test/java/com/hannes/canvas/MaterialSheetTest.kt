@@ -1,0 +1,118 @@
+package com.hannes.canvas
+
+import com.hannes.canvas.brush.Brush
+import com.hannes.canvas.brush.BrushPreview
+import com.hannes.canvas.brush.BrushTextures
+import com.hannes.canvas.brush.BuiltinBrushes
+import com.hannes.canvas.brush.InputPoint
+import com.hannes.canvas.brush.PaperType
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Paints every built-in brush with color on paper (CPU mirror of the GPU pipeline) so the
+ * material look can be checked without a device. Writes PPMs when brushPreviewDir is set.
+ */
+class MaterialSheetTest {
+    private val w = 900
+    private val h = 320
+
+    private fun line(x0: Float, y0: Float, x1: Float, y1: Float, p0: Float, p1: Float, tilt: Float = 0.3f, n: Int = 80) =
+        (0..n).map { i ->
+            val t = i / n.toFloat()
+            val swell = sin(t * PI.toFloat())
+            InputPoint(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, (p0 + (p1 - p0) * swell).coerceIn(0.02f, 1f), tilt, 0f, i * 8.0)
+        }
+
+    /** Applies one stroke to a premultiplied RGBA float layer, like applyStroke() in the shader. */
+    private fun apply(layer: FloatArray, alpha: FloatArray, color: Int, opacity: Float, multiply: Boolean) {
+        val sr = ((color shr 16) and 0xFF) / 255f
+        val sg = ((color shr 8) and 0xFF) / 255f
+        val sb = (color and 0xFF) / 255f
+        for (i in alpha.indices) {
+            val k = (alpha[i] * opacity).coerceIn(0f, 1f)
+            if (k <= 0f) continue
+            val o = i * 4
+            val la = layer[o + 3]
+            if (multiply) {
+                val lr = if (la > 0f) layer[o] / la else 1f
+                val lg = if (la > 0f) layer[o + 1] / la else 1f
+                val lb = if (la > 0f) layer[o + 2] / la else 1f
+                layer[o] = k * (1 - la) * sr + la * lr * (1 - k + k * sr)
+                layer[o + 1] = k * (1 - la) * sg + la * lg * (1 - k + k * sg)
+                layer[o + 2] = k * (1 - la) * sb + la * lb * (1 - k + k * sb)
+            } else {
+                layer[o] = sr * k + layer[o] * (1 - k)
+                layer[o + 1] = sg * k + layer[o + 1] * (1 - k)
+                layer[o + 2] = sb * k + layer[o + 2] * (1 - k)
+            }
+            layer[o + 3] = k + la - k * la
+        }
+    }
+
+    private fun sheet(b: Brush, paper: PaperType, c1: Int, c2: Int): FloatArray {
+        val layer = FloatArray(w * h * 4)
+        val size = b.defaultSize
+        val op = b.defaultOpacity
+        val mul = b.transparentPigment
+        // 1: S-curve with pressure swell
+        apply(layer, BrushPreview.coverage(b, w / 2, h, size, paper, seed = 11).let { pad(it, w / 2, h) }, c1, op, mul)
+        // 2: light pressure line, 3: heavy line crossing it in a second color
+        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.2f, w * 0.95f, h * 0.35f, 0.15f, 0.35f), 22), c1, op, mul)
+        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.6f, h * 0.85f, w * 0.85f, h * 0.15f, 0.5f, 1f), 33), c2, op, mul)
+        // 4: tilted pen (side shading)
+        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.7f, w * 0.97f, h * 0.62f, 0.4f, 0.7f, tilt = 1.25f), 44), c1, op, mul)
+        return layer
+    }
+
+    private fun pad(a: FloatArray, aw: Int, ah: Int): FloatArray {
+        val out = FloatArray(w * h)
+        for (y in 0 until ah) System.arraycopy(a, y * aw, out, y * w, aw)
+        return out
+    }
+
+    private fun writePpm(file: File, layer: FloatArray, paper: PaperType) {
+        val bytes = ByteArray(w * h * 3)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            val o = i * 4
+            val a = layer[o + 3]
+            for (c in 0..2) {
+                val v = layer[o + c] + (1f - a)
+                bytes[i * 3 + c] = (v * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            }
+        }
+        file.outputStream().use {
+            it.write("P6 $w $h 255\n".toByteArray())
+            it.write(bytes)
+        }
+    }
+
+    @Test
+    fun materialSheets() {
+        val outDir = System.getProperty("brushPreviewDir")?.let { File(it, "material").apply { mkdirs() } }
+        val colors = mapOf(
+            "pencil" to (0x3C3C44 to 0x3C3C44),
+            "fineliner" to (0x15151A to 0x1E3C8C),
+            "ink" to (0x101014 to 0x101014),
+            "marker" to (0xF08A24 to 0x2E7FD8),
+            "airbrush" to (0xD8443A to 0x2E7FD8),
+            "watercolor" to (0x2E6FD0 to 0xF2C230),
+            "chalk" to (0xE0583A to 0x3A7AE0),
+            "charcoal" to (0x202024 to 0x202024),
+            "blender" to (0x777777 to 0x777777),
+        )
+        for (b in BuiltinBrushes.all) {
+            val (c1, c2) = colors[b.id] ?: continue
+            for (paper in listOf(PaperType.DRAWING, PaperType.WATERCOLOR)) {
+                val layer = sheet(b, paper, c1, c2)
+                val painted = (0 until w * h).count { layer[it * 4 + 3] > 0.05f }
+                assertTrue("${b.id} paints", painted > 1500)
+                outDir?.let { writePpm(File(it, "${b.id}_${paper.name.lowercase()}.ppm"), layer, paper) }
+            }
+        }
+    }
+}

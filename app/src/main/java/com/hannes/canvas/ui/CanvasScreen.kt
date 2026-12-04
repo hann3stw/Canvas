@@ -32,12 +32,14 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hannes.canvas.R
+import com.hannes.canvas.brush.PaperType
 import com.hannes.canvas.ui.theme.CanvasColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -112,6 +115,8 @@ private fun TopBar(
     val tool by controller.tool.collectAsState()
     val color by controller.color.collectAsState()
     var actionsOpen by remember { mutableStateOf(false) }
+    var paperOpen by remember { mutableStateOf(false) }
+    val paper by controller.paper.collectAsState()
     var brushOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -148,9 +153,32 @@ private fun TopBar(
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text(stringResource(R.string.paper)) },
+                        onClick = { actionsOpen = false; paperOpen = true },
+                    )
+                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings)) },
                         onClick = { actionsOpen = false; onOpenSettings() },
                     )
+                }
+            }
+            Box {
+                DropdownMenu(expanded = paperOpen, onDismissRequest = { paperOpen = false }) {
+                    Text(
+                        stringResource(R.string.paper_hint),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).width(240.dp),
+                    )
+                    for (p in PaperType.entries) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(p.label)) },
+                            leadingIcon = {
+                                RadioButton(selected = p == paper, onClick = null)
+                            },
+                            onClick = { controller.setPaper(p); paperOpen = false },
+                        )
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -159,6 +187,12 @@ private fun TopBar(
                     if (tool == Tool.BRUSH) brushOpen = true else controller.setTool(Tool.BRUSH)
                 }
                 if (brushOpen && tool == Tool.BRUSH) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
+            }
+            Box {
+                BarIcon(Icons.Filled.TouchApp, stringResource(R.string.tool_smudge), selected = tool == Tool.SMUDGE) {
+                    if (tool == Tool.SMUDGE) brushOpen = true else controller.setTool(Tool.SMUDGE)
+                }
+                if (brushOpen && tool == Tool.SMUDGE) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
             Box {
                 BarIcon(Icons.Filled.AutoFixNormal, stringResource(R.string.tool_eraser), selected = tool == Tool.ERASER) {

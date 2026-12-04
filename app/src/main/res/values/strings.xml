@@ -227,4 +227,28 @@
     <string name="detected_gesture">Detected: %1$s (#%2$d)</string>
     <string name="no_gesture_yet">No gesture detected yet</string>
     <string name="move_events">Move events (not listed): %1$d</string>
+    <!-- Paper -->
+    <string name="paper">Paper</string>
+    <string name="paper_hint">Pencil, charcoal and chalk catch on the paper grain; watercolor settles in it.</string>
+    <string name="paper_smooth">Smooth</string>
+    <string name="paper_drawing">Drawing paper</string>
+    <string name="paper_watercolor">Watercolor paper</string>
+    <string name="paper_canvas">Canvas</string>
+    <!-- Material, smudge -->
+    <string name="tool_smudge">Smudge</string>
+    <string name="smudge_library">Smudge brushes</string>
+    <string name="brush_blender">Blender</string>
+    <string name="feedback_smudge">Smudge</string>
+    <string name="tab_medium">Material</string>
+    <string name="medium_hint">How the brush behaves like a real material on the paper (choose the paper in the actions menu).</string>
+    <string name="section_dry_media">Dry media (pencil, charcoal, chalk)</string>
+    <string name="section_wet_media">Wet media (watercolor, ink, marker)</string>
+    <string name="param_paper_tooth">Paper tooth</string>
+    <string name="param_paper_tooth_desc">Light pressure only touches the peaks of the paper, more pressure fills the valleys.</string>
+    <string name="param_wet_edges">Wet edges</string>
+    <string name="param_granulation">Granulation</string>
+    <string name="param_pigment_variation">Pigment variation</string>
+    <string name="param_transparent">Transparent paint</string>
+    <string name="param_transparent_desc">Overlapping colors mix like glazes (yellow over blue gives green).</string>
+    <string name="param_tilt_roundness">Tilt → flat tip</string>
 </resources>

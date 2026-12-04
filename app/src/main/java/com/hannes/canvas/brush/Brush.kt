@@ -70,6 +70,8 @@ data class Brush(
     val pressureOpacity: Float = 0f,
     val tiltSize: Float = 0f,
     val tiltOpacity: Float = 0f,
+    /** Tilted pen flattens the tip into an ellipse along the pen (side shading, 0..1). */
+    val tiltRoundness: Float = 0f,
     val sizeJitter: Float = 0f,
     val opacityJitter: Float = 0f,
     /** Faster strokes get thinner / lighter (0..1). */
@@ -123,6 +125,18 @@ data class Brush(
     val tiltSaturation: Float = 0f,
     val tiltBrightness: Float = 0f,
     val tiltSecondary: Float = 0f,
+
+    // Medium (real material behaviour)
+    /** Dry media: pigment catches on the paper peaks, pressure fills the valleys (0..1). */
+    val paperTooth: Float = 0f,
+    /** Wet media: crisp, darker drying edges (0..1). */
+    val wetEdges: Float = 0f,
+    /** Pigment settles in the paper valleys (0..1). */
+    val granulation: Float = 0f,
+    /** Cloudy, uneven pigment density (0..1). */
+    val pigmentVariation: Float = 0f,
+    /** Transparent paint: overlapping colors mix like glazes (multiply). */
+    val transparentPigment: Boolean = false,
 
     // Wet mix: paint mixes with the colors already on the layer
     val wetDilution: Float = 0f,
