@@ -107,6 +107,55 @@
     <string name="value_percent">%1$d %%</string>
     <string name="value_degrees">%1$d°</string>
 
+    <!-- Brush sets, import, editor extras -->
+    <string name="set_builtin">Canvas brushes</string>
+    <string name="set_mine">My brushes</string>
+    <string name="import_brushes">Import brushes</string>
+    <string name="set_rename">Rename set</string>
+    <string name="set_delete">Delete set</string>
+    <string name="set_delete_confirm">Delete the set “%1$s” with %2$d brushes? This cannot be undone.</string>
+    <string name="feedback_set_deleted">Brush set deleted</string>
+    <string name="feedback_importing">Importing brushes…</string>
+    <string name="feedback_brushes_imported">%1$d brushes imported from “%2$s”</string>
+    <string name="error_import_not_brushes">This is not a Procreate brush file (.brushset or .brush)</string>
+    <string name="error_import_no_brushes">No usable brushes found in this file</string>
+    <string name="error_import_too_large">The file is too large to import</string>
+    <string name="tab_taper">Taper</string>
+    <string name="tab_color">Color dynamics</string>
+    <string name="param_shape_count">Shape count</string>
+    <string name="param_shape_count_jitter">Count jitter</string>
+    <string name="param_grain_rotation">Grain rotation</string>
+    <string name="param_grain_depth_jitter">Depth jitter</string>
+    <string name="param_grain_follow">Grain follows brush size</string>
+    <string name="param_grain_follow_desc">Bigger brush, bigger grain (moving grain).</string>
+    <string name="param_grain_offset">Offset jitter</string>
+    <string name="param_grain_offset_desc">Every stroke starts at a random place in the grain.</string>
+    <string name="taper_hint">Thin, faded start and end of every stroke, independent of pressure.</string>
+    <string name="param_taper_start">Start length</string>
+    <string name="param_taper_end">End length</string>
+    <string name="param_taper_size">Tip size</string>
+    <string name="param_taper_opacity">Tip opacity</string>
+    <string name="section_stamp_jitter">Stamp color jitter</string>
+    <string name="section_stroke_jitter">Stroke color jitter</string>
+    <string name="section_color_pressure">Color pressure</string>
+    <string name="section_color_tilt">Color tilt</string>
+    <string name="section_wet_mix">Wet mix</string>
+    <string name="wet_mix_hint">The brush picks up and blends with the paint already on the layer.</string>
+    <string name="param_hue">Hue</string>
+    <string name="param_saturation">Saturation</string>
+    <string name="param_lightness">Lightness</string>
+    <string name="param_darkness">Darkness</string>
+    <string name="param_brightness">Brightness</string>
+    <string name="param_secondary">Secondary color</string>
+    <string name="param_dilution">Dilution</string>
+    <string name="param_charge">Charge</string>
+    <string name="param_pull">Pull</string>
+    <string name="param_wetness_jitter">Wetness jitter</string>
+    <string name="param_speed_size">Speed → size</string>
+    <string name="param_speed_opacity">Speed → opacity</string>
+    <string name="param_density">Overlap density</string>
+    <string name="param_density_desc">How quickly overlapping stamps fill in. High for imported Procreate brushes.</string>
+
     <!-- Blend modes -->
     <string name="blend_normal">Normal</string>
     <string name="blend_multiply">Multiply</string>

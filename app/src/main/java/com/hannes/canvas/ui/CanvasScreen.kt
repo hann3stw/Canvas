@@ -1,5 +1,7 @@
 package com.hannes.canvas.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +113,11 @@ private fun TopBar(
     val color by controller.color.collectAsState()
     var actionsOpen by remember { mutableStateOf(false) }
     var brushOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) controller.importBrushes(context, uri)
+    }
+    val onImport = { importPicker.launch(arrayOf("*/*")) }
     var colorOpen by remember { mutableStateOf(false) }
 
     Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
@@ -150,13 +158,13 @@ private fun TopBar(
                 BarIcon(Icons.Filled.Brush, stringResource(R.string.tool_brush), selected = tool == Tool.BRUSH) {
                     if (tool == Tool.BRUSH) brushOpen = true else controller.setTool(Tool.BRUSH)
                 }
-                if (brushOpen && tool == Tool.BRUSH) BrushLibraryPopup(controller, onEditBrush) { brushOpen = false }
+                if (brushOpen && tool == Tool.BRUSH) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
             Box {
                 BarIcon(Icons.Filled.AutoFixNormal, stringResource(R.string.tool_eraser), selected = tool == Tool.ERASER) {
                     if (tool == Tool.ERASER) brushOpen = true else controller.setTool(Tool.ERASER)
                 }
-                if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush) { brushOpen = false }
+                if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
             BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), enabled = false) {}
             Box(Modifier.padding(start = 6.dp, end = 6.dp)) {
@@ -234,13 +242,14 @@ private fun FeedbackPill(controller: CanvasController, modifier: Modifier) {
     LaunchedEffect(fb?.seq) {
         if (fb != null) {
             visible = true
-            delay(1100)
+            delay(fb!!.durationMs)
             visible = false
         }
     }
     AnimatedVisibility(visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
         val f = fb ?: return@AnimatedVisibility
         val text = when {
+            f.args != null -> stringResource(f.res, *f.args.toTypedArray())
             f.argRes != null -> stringResource(f.res, stringResource(f.argRes))
             f.arg != null -> stringResource(f.res, f.arg)
             else -> stringResource(f.res)

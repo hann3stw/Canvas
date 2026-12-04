@@ -2,6 +2,8 @@ package com.hannes.canvas.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.StringRes
@@ -9,6 +11,10 @@ import com.hannes.canvas.R
 import com.hannes.canvas.brush.Brush
 import com.hannes.canvas.brush.BrushLibrary
 import com.hannes.canvas.brush.BuiltinBrushes
+import com.hannes.canvas.brush.procreate.AndroidPngDecoder
+import com.hannes.canvas.brush.procreate.ImportException
+import com.hannes.canvas.brush.procreate.ProcreateImporter
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +34,8 @@ data class Feedback(
     @StringRes val argRes: Int? = null,
     val arg: String? = null,
     val seq: Long,
+    val args: List<Any>? = null,
+    val durationMs: Long = 1100,
 )
 
 data class Loupe(val x: Float, val y: Float, val color: Int)
@@ -78,6 +86,8 @@ class CanvasController(
     private val _color = MutableStateFlow(Color.rgb(20, 20, 24))
     val color: StateFlow<Int> = _color.asStateFlow()
     private var previousColor = Color.rgb(230, 70, 60)
+    /** Secondary color for color dynamics (Procreate style): the previously used color. */
+    val secondaryColor: Int get() = previousColor
     private val _recentColors = MutableStateFlow<List<Int>>(emptyList())
     val recentColors: StateFlow<List<Int>> = _recentColors.asStateFlow()
 
@@ -266,6 +276,63 @@ class CanvasController(
     fun show(@StringRes res: Int, @StringRes argRes: Int? = null, arg: String? = null) {
         if (!settings.current.showFeedback) return
         _feedback.value = Feedback(res, argRes, arg, ++seq)
+    }
+
+    /** Messages about imports and errors are always shown, a little longer. */
+    private fun showImportant(@StringRes res: Int, vararg args: Any) {
+        _feedback.value = Feedback(res, seq = ++seq, args = args.toList(), durationMs = 2800)
+    }
+
+    // ------------------------------------------------------- brush import
+
+    /** Brush set the library opens with (null = the set of the current brush). */
+    private val _librarySet = MutableStateFlow<String?>(null)
+    val librarySet: StateFlow<String?> = _librarySet.asStateFlow()
+    fun setLibrarySet(id: String?) { _librarySet.value = id }
+
+    private val _importing = MutableStateFlow(false)
+    val importing: StateFlow<Boolean> = _importing.asStateFlow()
+
+    /** Imports a Procreate .brushset / .brush file. */
+    fun importBrushes(context: Context, uri: Uri) {
+        if (_importing.value) return
+        _importing.value = true
+        showImportant(R.string.feedback_importing)
+        val app = context.applicationContext
+        scope.launch {
+            val name = displayName(app, uri)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = app.contentResolver.openInputStream(uri) ?: error("cannot open")
+                    input.use { ProcreateImporter(AndroidPngDecoder).read(it, name ?: "Procreate") }
+                }
+            }
+            _importing.value = false
+            result.onSuccess { r ->
+                val setId = library.importSet(r.setName, r.brushes)
+                _librarySet.value = setId
+                showImportant(R.string.feedback_brushes_imported, r.brushes.size, r.setName)
+            }.onFailure { e ->
+                val res = when ((e as? ImportException)?.reason) {
+                    ImportException.Reason.TOO_LARGE -> R.string.error_import_too_large
+                    ImportException.Reason.NO_BRUSHES -> R.string.error_import_no_brushes
+                    else -> R.string.error_import_not_brushes
+                }
+                showImportant(res)
+            }
+        }
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    fun deleteBrushSet(id: String) {
+        library.deleteSet(id)
+        if (_librarySet.value == id) _librarySet.value = null
+        show(R.string.feedback_set_deleted)
     }
 
     // ------------------------------------------------------------ actions

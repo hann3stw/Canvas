@@ -23,6 +23,10 @@ data class StrokeStyle(
     val color: Int,
     val opacity: Float,
     val brush: Brush,
+    /** Per-stroke grain offset (offset jitter) and depth (depth jitter). */
+    val grainOffsetX: Float = 0f,
+    val grainOffsetY: Float = 0f,
+    val grainDepth: Float = brush.grainDepth,
 )
 
 /** A batch of dabs sent from the input thread to the GL thread. */
@@ -34,6 +38,8 @@ class StrokeSegment(
     val end: Boolean,
     /** Cancel the stroke instead of baking it (e.g. palm / cancelled event). */
     val cancel: Boolean = false,
+    /** Redraw the whole stroke from these dabs (end taper) before baking. */
+    val replace: DabBuffer? = null,
 ) {
     @Volatile
     var consumed = false
@@ -92,6 +98,16 @@ class CanvasEngine(
     private lateinit var compA: RenderTarget
     private lateinit var compB: RenderTarget
     private lateinit var stroke: RenderTarget
+    /** Per-dab stroke color (premultiplied), only allocated once a brush needs it. */
+    private var colorBuf: RenderTarget? = null
+
+    private fun colorTarget(): RenderTarget =
+        colorBuf ?: RenderTarget(docWidth, docHeight).also {
+            it.bind()
+            GLES30.glClearColor(0f, 0f, 0f, 0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            colorBuf = it
+        }
 
     private val docProj = FloatArray(16)
     private val tmpM = FloatArray(16)
@@ -159,6 +175,9 @@ class CanvasEngine(
         GLES30.glEnableVertexAttribArray(2)
         GLES30.glVertexAttribPointer(2, 1, GLES30.GL_FLOAT, false, DabBuffer.STRIDE * 4, 16)
         GLES30.glVertexAttribDivisor(2, 1)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, DabBuffer.STRIDE * 4, 20)
+        GLES30.glVertexAttribDivisor(3, 1)
         GLES30.glBindVertexArray(0)
 
         compA = RenderTarget(docWidth, docHeight)
@@ -251,7 +270,7 @@ class CanvasEngine(
         val p = latestPrediction
         if (withPrediction && strokeActive && style != null && p != null && p.count > 0) {
             pred.bind()
-            drawDabs(p, docProj, outColor = false, style = style)
+            drawDabs(p, docProj, MODE_COVERAGE, style)
             dabBounds(p, predBounds)
             predBounds.clip(docWidth, docHeight)
             frameDirty.union(predBounds)
@@ -292,19 +311,37 @@ class CanvasEngine(
         }
         if (!strokeActive) return
         val style = strokeStyle ?: return
-        if (seg.dabs.count > 0) {
-            stroke.bind()
-            drawDabs(seg.dabs, docProj, outColor = false, style = style)
-            dabBounds(seg.dabs, dirtyTmp)
-            dirtyTmp.clip(docWidth, docHeight)
-            strokeBounds.union(dirtyTmp)
-            dirty.union(dirtyTmp)
+        val replace = seg.replace
+        if (replace != null) {
+            // End taper: redraw the whole stroke with the tapered dabs.
+            val old = strokeBounds.copy()
+            old.clip(docWidth, docHeight)
+            clearStrokeRegion(old)
+            dirty.union(old)
+            strokeBounds.union(old)
+            drawStrokeDabs(replace, style, dirty)
+        } else if (seg.dabs.count > 0) {
+            drawStrokeDabs(seg.dabs, style, dirty)
         }
         if (seg.cancel) {
             discardStroke()
         } else if (seg.end) {
             bakeStroke()
         }
+    }
+
+    private fun drawStrokeDabs(d: DabBuffer, style: StrokeStyle, dirty: IRect) {
+        if (d.count == 0) return
+        stroke.bind()
+        drawDabs(d, docProj, MODE_COVERAGE, style)
+        if (style.brush.hasColorDynamics && !style.erase) {
+            colorTarget().bind()
+            drawDabs(d, docProj, MODE_DAB_COLOR, style)
+        }
+        dabBounds(d, dirtyTmp)
+        dirtyTmp.clip(docWidth, docHeight)
+        strokeBounds.union(dirtyTmp)
+        dirty.union(dirtyTmp)
     }
 
     private fun clearRegion(t: RenderTarget, r: IRect) {
@@ -330,7 +367,7 @@ class CanvasEngine(
         if (d.count > 0) out.union(floor(l).toInt(), floor(t).toInt(), ceil(r).toInt(), ceil(b).toInt())
     }
 
-    private fun drawDabs(d: DabBuffer, mvp: FloatArray, outColor: Boolean, style: StrokeStyle) {
+    private fun drawDabs(d: DabBuffer, mvp: FloatArray, mode: Int, style: StrokeStyle) {
         val n = d.count * DabBuffer.STRIDE
         if (dabFloats.capacity() < n) dabFloats = Gl.floatBuffer(n * 2)
         dabFloats.clear()
@@ -351,9 +388,20 @@ class CanvasEngine(
         GLES30.glUniform1i(loc(progDab, "uGrainMode"), if (grainTex == 0) 0 else if (brush.grainMoving) 2 else 1)
         bindTex(1, grainTex, progDab, "uGrain")
         GLES30.glUniform1f(loc(progDab, "uGrainScale"), BrushTextures.GRAIN_SIZE * brush.grainScale.coerceAtLeast(0.05f))
-        GLES30.glUniform1f(loc(progDab, "uGrainDepth"), brush.grainDepth.coerceIn(0f, 1f))
+        GLES30.glUniform1f(loc(progDab, "uGrainDepth"), style.grainDepth.coerceIn(0f, 1f))
+        GLES30.glUniform1i(loc(progDab, "uGrainFollow"), if (brush.grainFollowSize) 1 else 0)
+        val gr = Math.toRadians(brush.grainRotation.toDouble())
+        GLES30.glUniform2f(loc(progDab, "uGrainRot"), kotlin.math.cos(gr).toFloat(), kotlin.math.sin(gr).toFloat())
+        GLES30.glUniform2f(loc(progDab, "uGrainOffset"), style.grainOffsetX, style.grainOffsetY)
+        GLES30.glUniform1f(loc(progDab, "uBoost"), brush.densityBoost.coerceIn(1f, 64f))
         GLES30.glEnable(GLES30.GL_BLEND)
-        if (outColor) {
+        if (mode == MODE_DAB_COLOR) {
+            GLES30.glUniform1i(loc(progDab, "uOutMode"), 2)
+            bindTex(2, document?.current?.target?.texture ?: 0, progDab, "uLayer")
+            GLES30.glUniform2f(loc(progDab, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+            GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        } else if (mode == MODE_COLOR) {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 1)
             setColorUniform(progDab, "uColor", style.color, style.opacity)
             GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
@@ -373,10 +421,10 @@ class CanvasEngine(
         GLES30.glBindVertexArray(0)
         GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
         GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        for (unit in 2 downTo 0) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        }
     }
 
     private fun bakeStroke() {
@@ -409,8 +457,14 @@ class CanvasEngine(
         bindTex(0, stroke.texture, progBake, "uStroke")
         GLES30.glUniform2f(loc(progBake, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
         setColorUniform(progBake, "uStrokeColor", style.color, style.opacity, premultiply = false)
+        val dyn = colorBuf != null && style.brush.hasColorDynamics
+        bindTex(1, colorBuf?.texture ?: 0, progBake, "uColorBuf")
+        GLES30.glUniform1i(loc(progBake, "uColorDyn"), if (dyn) 1 else 0)
         drawRect(progBake, docProj, r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
         GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
 
         clearStrokeRegion(r)
@@ -428,11 +482,15 @@ class CanvasEngine(
 
     private fun clearStrokeRegion(r: IRect) {
         if (r.isEmpty) return
-        stroke.bind()
         GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
         GLES30.glScissor(r.left, r.top, r.width, r.height)
         GLES30.glClearColor(0f, 0f, 0f, 0f)
+        stroke.bind()
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        colorBuf?.let {
+            it.bind()
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
         strokeBounds.setEmpty()
     }
@@ -471,6 +529,7 @@ class CanvasEngine(
             bindTex(1, layer.target.texture, progComposite, "uLayer")
             bindTex(2, stroke.texture, progComposite, "uStroke")
             bindTex(3, pred.texture, progComposite, "uPred")
+            bindTex(4, colorBuf?.texture ?: 0, progComposite, "uColorBuf")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
             GLES30.glUniform1i(loc(progComposite, "uMode"), layer.blendMode.glId)
             val withStroke = strokeActive && style != null && index == doc.currentIndex
@@ -480,6 +539,10 @@ class CanvasEngine(
             )
             GLES30.glUniform1i(loc(progComposite, "uAlphaLock"), if (layer.alphaLock) 1 else 0)
             if (withStroke) setColorUniform(progComposite, "uStrokeColor", style!!.color, style.opacity, premultiply = false)
+            GLES30.glUniform1i(
+                loc(progComposite, "uColorDyn"),
+                if (withStroke && colorBuf != null && style!!.brush.hasColorDynamics) 1 else 0
+            )
             drawRect(progComposite, docProj, r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
             val t = src; src = dst; dst = t
         }
@@ -492,7 +555,7 @@ class CanvasEngine(
             )
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        for (unit in 0..3) {
+        for (unit in 0..4) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         }
@@ -650,6 +713,9 @@ class CanvasEngine(
 
     companion object {
         private const val TAG = "CanvasEngine"
+        private const val MODE_COVERAGE = 0
+        private const val MODE_COLOR = 1
+        private const val MODE_DAB_COLOR = 2
         const val BG_R = 0.106f
         const val BG_G = 0.106f
         const val BG_B = 0.114f

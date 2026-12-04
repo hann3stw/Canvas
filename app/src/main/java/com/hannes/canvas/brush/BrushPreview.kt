@@ -116,8 +116,14 @@ object BrushPreview {
         val minR = min(rx, ry)
         val aa = min(1f, 1.2f / minR)
         val soft = max(1f - hardness, aa)
-        val grainScale = BrushTextures.GRAIN_SIZE * b.grainScale.coerceAtLeast(0.05f)
+        var grainScale = BrushTextures.GRAIN_SIZE * b.grainScale.coerceAtLeast(0.05f)
+        if (b.grainFollowSize) grainScale *= minR / 50f
+        grainScale = max(grainScale, 1f)
         val depth = b.grainDepth.coerceIn(0f, 1f)
+        val gr = Math.toRadians(b.grainRotation.toDouble())
+        val gc = cos(gr).toFloat()
+        val gs = sin(gr).toFloat()
+        val boost = b.densityBoost.coerceIn(1f, 64f)
         for (y in y0..y1) {
             val py = y + 0.5f
             for (x in x0..x1) {
@@ -138,11 +144,14 @@ object BrushPreview {
                     f = shape.sample(lx * 0.5f + 0.5f, ly * 0.5f + 0.5f, wrap = false)
                 }
                 if (grain != null) {
-                    val gx = if (b.grainMoving) dx else px
-                    val gy = if (b.grainMoving) dy else py
+                    val gx0 = if (b.grainMoving) dx else px
+                    val gy0 = if (b.grainMoving) dy else py
+                    val gx = gx0 * gc + gy0 * gs
+                    val gy = -gx0 * gs + gy0 * gc
                     val g = grain.sample(gx / grainScale, gy / grainScale, wrap = true)
                     f *= 1f + (g - 1f) * depth
                 }
+                if (boost > 1.001f) f = 1f - Math.pow((1f - f).coerceAtLeast(0f).toDouble(), boost.toDouble()).toFloat()
                 val c = f * alpha
                 if (c <= 0f) continue
                 val i = y * w + x

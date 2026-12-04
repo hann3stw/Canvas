@@ -323,13 +323,23 @@ class CanvasView(
                 val size = if (tool == controller.tool.value) controller.size.value else controller.sizeFor(tool)
                 val opacity = if (tool == controller.tool.value) controller.opacity.value else controller.opacityFor(tool)
                 if (hold && tool == Tool.ERASER) controller.show(R.string.feedback_eraser)
+                val rnd = kotlin.random.Random(e.eventTime)
+                val jitteredDepth = brush.grainDepth * (1f - rnd.nextFloat() * brush.grainDepthJitter.coerceIn(0f, 1f))
                 style = StrokeStyle(
                     erase = tool == Tool.ERASER,
                     color = controller.color.value,
                     opacity = opacity,
                     brush = brush,
+                    grainOffsetX = if (brush.grainOffsetJitter) rnd.nextFloat() * 4096f else 0f,
+                    grainOffsetY = if (brush.grainOffsetJitter) rnd.nextFloat() * 4096f else 0f,
+                    grainDepth = jitteredDepth,
                 )
-                strokeBuilder.begin(brush, size, controller.smoothingOverride.value)
+                strokeBuilder.begin(
+                    brush, size, controller.smoothingOverride.value,
+                    color = controller.color.value,
+                    secondaryColor = controller.secondaryColor,
+                    seed = rnd.nextInt(1, Int.MAX_VALUE),
+                )
                 predictor.record(e)
                 val dabs = DabBuffer()
                 addSamples(e, idx, dabs)
@@ -369,7 +379,8 @@ class CanvasView(
                 val dabs = DabBuffer()
                 if (idx >= 0 && !canceled) addSamples(e, idx, dabs)
                 if (!canceled) strokeBuilder.end(lastPoint, dabs)
-                val seg = StrokeSegment(style!!, dabs, null, begin = false, end = true, cancel = canceled)
+                val replace = if (!canceled && strokeBuilder.needsEndTaper) strokeBuilder.finishedStroke() else null
+                val seg = StrokeSegment(style!!, dabs, null, begin = false, end = true, cancel = canceled, replace = replace)
                 engine.submit(seg)
                 // commit() re-renders the multi-buffered layer, which drains the end segment.
                 renderer?.commit()

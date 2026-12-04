@@ -72,6 +72,64 @@ data class Brush(
     val tiltOpacity: Float = 0f,
     val sizeJitter: Float = 0f,
     val opacityJitter: Float = 0f,
+    /** Faster strokes get thinner / lighter (0..1). */
+    val speedSize: Float = 0f,
+    val speedOpacity: Float = 0f,
+    /** Optional response curves (x0, y0, x1, y1, ...) applied to the pressure for size / opacity. */
+    val pressureSizeCurve: List<Float> = emptyList(),
+    val pressureOpacityCurve: List<Float> = emptyList(),
+
+    // Shape extras
+    /** Stamps per dab (Procreate "shape count"). */
+    val shapeCount: Int = 1,
+    val shapeCountJitter: Float = 0f,
+    /** Overlap saturation for dense (Procreate) brushes: shape x grain becomes 1 - (1 - f)^boost. */
+    val densityBoost: Float = 1f,
+
+    // Grain extras
+    /** Grain rotation in degrees. */
+    val grainRotation: Float = 0f,
+    /** Grain tile scales with the brush size (moving grain). */
+    val grainFollowSize: Boolean = false,
+    /** Random grain depth reduction per stroke (0..1). */
+    val grainDepthJitter: Float = 0f,
+    /** Random grain offset at every stroke start. */
+    val grainOffsetJitter: Boolean = false,
+
+    // Taper (fractions of [TAPER_LENGTH_PX])
+    val taperStart: Float = 0f,
+    val taperEnd: Float = 0f,
+    /** How thin the tip gets (1 = a point). */
+    val taperSize: Float = 0.8f,
+    /** How transparent the tip gets. */
+    val taperOpacity: Float = 0f,
+
+    // Color dynamics: per dab ("stamp") jitter
+    val colorJitterHue: Float = 0f,
+    val colorJitterSaturation: Float = 0f,
+    val colorJitterLightness: Float = 0f,
+    val colorJitterDarkness: Float = 0f,
+    // per stroke jitter
+    val strokeJitterHue: Float = 0f,
+    val strokeJitterSaturation: Float = 0f,
+    val strokeJitterLightness: Float = 0f,
+    val strokeJitterDarkness: Float = 0f,
+    // pressure / tilt to color
+    val pressureHue: Float = 0f,
+    val pressureSaturation: Float = 0f,
+    val pressureBrightness: Float = 0f,
+    val pressureSecondary: Float = 0f,
+    val tiltHue: Float = 0f,
+    val tiltSaturation: Float = 0f,
+    val tiltBrightness: Float = 0f,
+    val tiltSecondary: Float = 0f,
+
+    // Wet mix: paint mixes with the colors already on the layer
+    val wetDilution: Float = 0f,
+    /** Paint load; 0 = never runs out, small values = runs dry quickly. */
+    val wetCharge: Float = 0f,
+    val wetPull: Float = 0f,
+    val wetJitter: Float = 0f,
 ) {
     @get:StringRes
     val nameRes: Int?
@@ -79,8 +137,35 @@ data class Brush(
 
     val isBuiltin: Boolean get() = builtinKey != null
 
+    /** Needs per-dab color (second render pass). */
+    val hasColorDynamics: Boolean
+        get() = colorJitterHue > 0f || colorJitterSaturation > 0f || colorJitterLightness > 0f ||
+            colorJitterDarkness > 0f || strokeJitterHue > 0f || strokeJitterSaturation > 0f ||
+            strokeJitterLightness > 0f || strokeJitterDarkness > 0f || pressureHue > 0f ||
+            pressureSaturation > 0f || pressureBrightness > 0f || pressureSecondary > 0f ||
+            tiltHue > 0f || tiltSaturation > 0f || tiltBrightness > 0f || tiltSecondary > 0f ||
+            wetDilution > 0f
+
     companion object {
         const val SHAPE_ROUND = "round"
+        /** Taper length 1.0 in document pixels. */
+        const val TAPER_LENGTH_PX = 600f
+
+        /** Piecewise-linear evaluation of a curve given as x0, y0, x1, y1, ... */
+        fun evalCurve(c: List<Float>, x: Float): Float {
+            if (c.size < 4) return x
+            if (x <= c[0]) return c[1]
+            var i = 2
+            while (i < c.size) {
+                if (x <= c[i]) {
+                    val x0 = c[i - 2]; val y0 = c[i - 1]
+                    val t = if (c[i] > x0) (x - x0) / (c[i] - x0) else 1f
+                    return y0 + (c[i + 1] - y0) * t
+                }
+                i += 2
+            }
+            return c[c.size - 1]
+        }
     }
 }
 

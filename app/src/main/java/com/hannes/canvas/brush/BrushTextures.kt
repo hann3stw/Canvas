@@ -50,6 +50,9 @@ class GrayTexture(val id: String, val size: Int, val data: ByteArray) {
 
 enum class TextureKind { SHAPE, GRAIN }
 
+/** Decoded grayscale image: 0 = no paint, 255 = paint. */
+class GrayImage(val width: Int, val height: Int, val data: ByteArray)
+
 /**
  * Built-in shape / grain textures (generated procedurally, deterministic)
  * and user-imported images. Thread-safe.
@@ -160,6 +163,37 @@ object BrushTextures {
         save.recycle(); out.recycle()
         val id = "img:$name"
         synchronized(this) { cache[id] = GrayTexture(id, size, gray) }
+        return id
+    }
+
+    /**
+     * Adds an already prepared grayscale texture (e.g. from a Procreate brush), resampled to a
+     * square of [size] px with area averaging. Returns its id.
+     */
+    fun addGray(img: GrayImage, kind: TextureKind, size: Int): String {
+        val out = ByteArray(size * size)
+        val sx = img.width / size.toFloat()
+        val sy = img.height / size.toFloat()
+        for (y in 0 until size) {
+            val y0 = (y * sy).toInt()
+            val y1 = maxOf(y0 + 1, ((y + 1) * sy).toInt()).coerceAtMost(img.height)
+            for (x in 0 until size) {
+                val x0 = (x * sx).toInt()
+                val x1 = maxOf(x0 + 1, ((x + 1) * sx).toInt()).coerceAtMost(img.width)
+                var sum = 0
+                for (yy in y0 until y1) for (xx in x0 until x1) sum += img.data[yy * img.width + xx].toInt() and 0xFF
+                out[y * size + x] = (sum / ((y1 - y0) * (x1 - x0))).toByte()
+            }
+        }
+        val name = (if (kind == TextureKind.SHAPE) "shape_" else "grain_") + UUID.randomUUID().toString().take(8)
+        val id = "img:$name"
+        synchronized(this) { cache[id] = GrayTexture(id, size, out) }
+        dir?.let { d ->
+            val px = IntArray(size * size) { val v = out[it].toInt() and 0xFF; Color.rgb(v, v, v) }
+            val bmp = Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+            File(d, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
         return id
     }
 

@@ -82,4 +82,5 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     System.getenv("BRUSH_PREVIEW_DIR")?.let { systemProperty("brushPreviewDir", it) }
+    System.getenv("BRUSHSET_PATH")?.let { systemProperty("brushsetPath", it) }
 }

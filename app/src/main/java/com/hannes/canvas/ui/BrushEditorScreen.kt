@@ -86,7 +86,9 @@ private enum class EditorTab(val label: Int) {
     STROKE(R.string.tab_stroke),
     SHAPE(R.string.tab_shape),
     GRAIN(R.string.tab_grain),
+    TAPER(R.string.tab_taper),
     DYNAMICS(R.string.tab_dynamics),
+    COLOR(R.string.tab_color),
     PROPERTIES(R.string.tab_properties),
 }
 
@@ -164,7 +166,9 @@ fun BrushEditorScreen(library: BrushLibrary, brushId: String, onBack: () -> Unit
                             EditorTab.STROKE -> StrokeTab(draft, set)
                             EditorTab.SHAPE -> ShapeTab(draft, set)
                             EditorTab.GRAIN -> GrainTab(draft, set)
+                            EditorTab.TAPER -> TaperTab(draft, set)
                             EditorTab.DYNAMICS -> DynamicsTab(draft, set)
+                            EditorTab.COLOR -> ColorTab(draft, set)
                             EditorTab.PROPERTIES -> PropertiesTab(draft, set)
                         }
                         Spacer(Modifier.height(24.dp))
@@ -235,6 +239,14 @@ private fun ShapeTab(b: Brush, set: (Brush) -> Unit) {
         }
     }
     DegreeSlider(R.string.param_rotation_jitter, b.rotationJitter, 0f, 180f) { set(b.copy(rotationJitter = it)) }
+    ValueSlider(
+        stringResource(R.string.param_shape_count),
+        b.shapeCount.toString(),
+        (b.shapeCount - 1) / 15f,
+    ) { set(b.copy(shapeCount = 1 + (it * 15f).roundToInt())) }
+    if (b.shapeCount > 1) {
+        PercentSlider(R.string.param_shape_count_jitter, b.shapeCountJitter, 0f, 1f) { set(b.copy(shapeCountJitter = it)) }
+    }
 }
 
 @Composable
@@ -257,7 +269,61 @@ private fun GrainTab(b: Brush, set: (Brush) -> Unit) {
             RadioButton(selected = b.grainMoving, onClick = { set(b.copy(grainMoving = true)) })
             Text(stringResource(R.string.grain_moving), color = CanvasColors.Icon)
         }
+        DegreeSlider(R.string.param_grain_rotation, b.grainRotation, 0f, 360f) { set(b.copy(grainRotation = it)) }
+        PercentSlider(R.string.param_grain_depth_jitter, b.grainDepthJitter, 0f, 1f) { set(b.copy(grainDepthJitter = it)) }
+        SwitchRow(R.string.param_grain_follow, R.string.param_grain_follow_desc, b.grainFollowSize) { set(b.copy(grainFollowSize = it)) }
+        SwitchRow(R.string.param_grain_offset, R.string.param_grain_offset_desc, b.grainOffsetJitter) { set(b.copy(grainOffsetJitter = it)) }
     }
+}
+
+@Composable
+private fun TaperTab(b: Brush, set: (Brush) -> Unit) {
+    Hint(R.string.taper_hint)
+    PercentSlider(R.string.param_taper_start, b.taperStart, 0f, 1f) { set(b.copy(taperStart = it)) }
+    PercentSlider(R.string.param_taper_end, b.taperEnd, 0f, 1f) { set(b.copy(taperEnd = it)) }
+    PercentSlider(R.string.param_taper_size, b.taperSize, 0f, 1f) { set(b.copy(taperSize = it)) }
+    PercentSlider(R.string.param_taper_opacity, b.taperOpacity, 0f, 1f) { set(b.copy(taperOpacity = it)) }
+}
+
+@Composable
+private fun ColorTab(b: Brush, set: (Brush) -> Unit) {
+    Section(R.string.section_stamp_jitter)
+    PercentSlider(R.string.param_hue, b.colorJitterHue, 0f, 1f) { set(b.copy(colorJitterHue = it)) }
+    PercentSlider(R.string.param_saturation, b.colorJitterSaturation, 0f, 1f) { set(b.copy(colorJitterSaturation = it)) }
+    PercentSlider(R.string.param_lightness, b.colorJitterLightness, 0f, 1f) { set(b.copy(colorJitterLightness = it)) }
+    PercentSlider(R.string.param_darkness, b.colorJitterDarkness, 0f, 1f) { set(b.copy(colorJitterDarkness = it)) }
+    Section(R.string.section_stroke_jitter)
+    PercentSlider(R.string.param_hue, b.strokeJitterHue, 0f, 1f) { set(b.copy(strokeJitterHue = it)) }
+    PercentSlider(R.string.param_saturation, b.strokeJitterSaturation, 0f, 1f) { set(b.copy(strokeJitterSaturation = it)) }
+    PercentSlider(R.string.param_lightness, b.strokeJitterLightness, 0f, 1f) { set(b.copy(strokeJitterLightness = it)) }
+    PercentSlider(R.string.param_darkness, b.strokeJitterDarkness, 0f, 1f) { set(b.copy(strokeJitterDarkness = it)) }
+    Section(R.string.section_color_pressure)
+    PercentSlider(R.string.param_hue, b.pressureHue, 0f, 1f) { set(b.copy(pressureHue = it)) }
+    PercentSlider(R.string.param_saturation, b.pressureSaturation, 0f, 1f) { set(b.copy(pressureSaturation = it)) }
+    PercentSlider(R.string.param_brightness, b.pressureBrightness, 0f, 1f) { set(b.copy(pressureBrightness = it)) }
+    PercentSlider(R.string.param_secondary, b.pressureSecondary, 0f, 1f) { set(b.copy(pressureSecondary = it)) }
+    Section(R.string.section_color_tilt)
+    PercentSlider(R.string.param_hue, b.tiltHue, 0f, 1f) { set(b.copy(tiltHue = it)) }
+    PercentSlider(R.string.param_saturation, b.tiltSaturation, 0f, 1f) { set(b.copy(tiltSaturation = it)) }
+    PercentSlider(R.string.param_brightness, b.tiltBrightness, 0f, 1f) { set(b.copy(tiltBrightness = it)) }
+    PercentSlider(R.string.param_secondary, b.tiltSecondary, 0f, 1f) { set(b.copy(tiltSecondary = it)) }
+    Section(R.string.section_wet_mix)
+    Hint(R.string.wet_mix_hint)
+    PercentSlider(R.string.param_dilution, b.wetDilution, 0f, 1f) { set(b.copy(wetDilution = it)) }
+    PercentSlider(R.string.param_charge, b.wetCharge, 0f, 1f) { set(b.copy(wetCharge = it)) }
+    PercentSlider(R.string.param_pull, b.wetPull, 0f, 1f) { set(b.copy(wetPull = it)) }
+    PercentSlider(R.string.param_wetness_jitter, b.wetJitter, 0f, 1f) { set(b.copy(wetJitter = it)) }
+}
+
+@Composable
+private fun Section(res: Int) {
+    Text(
+        stringResource(res),
+        color = CanvasColors.Icon,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -268,6 +334,8 @@ private fun DynamicsTab(b: Brush, set: (Brush) -> Unit) {
     PercentSlider(R.string.param_tilt_opacity, b.tiltOpacity, 0f, 1f) { set(b.copy(tiltOpacity = it)) }
     PercentSlider(R.string.param_size_jitter, b.sizeJitter, 0f, 1f) { set(b.copy(sizeJitter = it)) }
     PercentSlider(R.string.param_opacity_jitter, b.opacityJitter, 0f, 1f) { set(b.copy(opacityJitter = it)) }
+    PercentSlider(R.string.param_speed_size, b.speedSize, 0f, 1f) { set(b.copy(speedSize = it)) }
+    PercentSlider(R.string.param_speed_opacity, b.speedOpacity, 0f, 1f) { set(b.copy(speedOpacity = it)) }
 }
 
 @Composable
@@ -292,6 +360,12 @@ private fun PropertiesTab(b: Brush, set: (Brush) -> Unit) {
         set(b.copy(defaultSize = it.coerceIn(b.minSize, b.maxSize)))
     }
     PercentSlider(R.string.param_default_opacity, b.defaultOpacity, 0.01f, 1f) { set(b.copy(defaultOpacity = it)) }
+    ValueSlider(
+        stringResource(R.string.param_density),
+        "×" + b.densityBoost.roundToInt(),
+        (ln(b.densityBoost.coerceIn(1f, 64f)) / ln(64f)),
+    ) { set(b.copy(densityBoost = 64f.pow(it).coerceIn(1f, 64f))) }
+    Hint(R.string.param_density_desc)
 }
 
 // --------------------------------------------------------------- controls

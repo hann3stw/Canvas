@@ -38,6 +38,8 @@ uniform int uMode;
 uniform int uStrokeMode;   // 0 none, 1 paint, 2 erase
 uniform vec4 uStrokeColor; // rgb straight color, a = stroke opacity
 uniform int uAlphaLock;
+uniform sampler2D uColorBuf; // per-dab stroke color (premultiplied), if uColorDyn == 1
+uniform int uColorDyn;
 out vec4 o;
 
 float overlayCh(float s, float d) {
@@ -60,11 +62,16 @@ void main() {
         // in-progress stroke plus the predicted tail (same coverage model, no double darkening)
         float cov = max(texture(uStroke, uv).r, texture(uPred, uv).r);
         float k = clamp(cov * uStrokeColor.a, 0.0, 1.0);
+        vec3 sc = uStrokeColor.rgb;
+        if (uColorDyn == 1) {
+            vec4 cb = texture(uColorBuf, uv);
+            if (cb.a > 0.002) sc = cb.rgb / cb.a;
+        }
         if (uStrokeMode == 1) {
             if (uAlphaLock == 1) {
-                s.rgb = uStrokeColor.rgb * k * s.a + s.rgb * (1.0 - k);
+                s.rgb = sc * k * s.a + s.rgb * (1.0 - k);
             } else {
-                s = vec4(uStrokeColor.rgb * k, k) + s * (1.0 - k);
+                s = vec4(sc * k, k) + s * (1.0 - k);
             }
         } else {
             s *= (1.0 - k);
@@ -125,10 +132,18 @@ in vec2 vDoc;
 uniform sampler2D uStroke;
 uniform vec2 uDocSize;
 uniform vec4 uStrokeColor; // straight rgb, a = opacity
+uniform sampler2D uColorBuf;
+uniform int uColorDyn;
 out vec4 o;
 void main() {
-    float k = clamp(texture(uStroke, vDoc / uDocSize).r * uStrokeColor.a, 0.0, 1.0);
-    o = vec4(uStrokeColor.rgb * k, k);
+    vec2 uv = vDoc / uDocSize;
+    float k = clamp(texture(uStroke, uv).r * uStrokeColor.a, 0.0, 1.0);
+    vec3 sc = uStrokeColor.rgb;
+    if (uColorDyn == 1) {
+        vec4 cb = texture(uColorBuf, uv);
+        if (cb.a > 0.002) sc = cb.rgb / cb.a;
+    }
+    o = vec4(sc * k, k);
 }
 """
 
@@ -137,6 +152,7 @@ void main() {
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec4 aDab;   // x, y, radius, alpha
 layout(location = 2) in float aAngle;
+layout(location = 3) in vec4 aColor; // r, g, b, wetness
 uniform mat4 uMvp;
 uniform float uRoundness;
 out vec2 vLocal;
@@ -144,6 +160,7 @@ out vec2 vDocPos;
 out vec2 vCenter;
 out float vAlpha;
 out float vRadius;
+out vec4 vColor;
 void main() {
     vec2 c = aPos * 2.0 - 1.0;
     float r = aDab.z;
@@ -158,6 +175,7 @@ void main() {
     vCenter = aDab.xy;
     vAlpha = aDab.w;
     vRadius = min(radii.x, radii.y);
+    vColor = aColor;
     gl_Position = uMvp * vec4(vDocPos, 0.0, 1.0);
 }
 """
@@ -169,6 +187,7 @@ in vec2 vDocPos;
 in vec2 vCenter;
 in float vAlpha;
 in float vRadius;
+in vec4 vColor;
 uniform float uHardness;
 uniform int uShapeMode;   // 0 procedural round, 1 shape texture
 uniform sampler2D uShape;
@@ -176,8 +195,14 @@ uniform int uGrainMode;   // 0 none, 1 texturized (fixed to canvas), 2 moving wi
 uniform sampler2D uGrain;
 uniform float uGrainScale; // document px per grain tile
 uniform float uGrainDepth;
-uniform int uOutMode;   // 0 coverage into R, 1 premultiplied color
+uniform int uGrainFollow;  // tile scales with the dab radius
+uniform vec2 uGrainRot;    // cos, sin
+uniform vec2 uGrainOffset; // document px
+uniform float uBoost;      // saturation of shape x grain (dense Procreate spacing)
+uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
+uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
+uniform vec2 uDocSize;
 out vec4 o;
 void main() {
     float f;
@@ -194,16 +219,26 @@ void main() {
     }
     if (uGrainMode != 0) {
         vec2 gp = uGrainMode == 1 ? vDocPos : (vDocPos - vCenter);
-        float g = texture(uGrain, gp / uGrainScale).r;
+        gp = vec2(gp.x * uGrainRot.x + gp.y * uGrainRot.y, -gp.x * uGrainRot.y + gp.y * uGrainRot.x) + uGrainOffset;
+        float scale = uGrainFollow == 1 ? uGrainScale * vRadius / 50.0 : uGrainScale;
+        float g = texture(uGrain, gp / max(scale, 1.0)).r;
         f *= mix(1.0, g, uGrainDepth);
     }
+    if (uBoost > 1.001) f = 1.0 - pow(max(1.0 - f, 0.0), uBoost);
     float c = f * vAlpha;
     if (c <= 0.0) discard;
     if (uOutMode == 0) {
         o = vec4(c, 0.0, 0.0, c);
-    } else {
+    } else if (uOutMode == 1) {
         float a = c * uColor.a;
         o = vec4(uColor.rgb * a, a);
+    } else {
+        vec3 col = vColor.rgb;
+        if (vColor.a > 0.0) {
+            vec4 l = texture(uLayer, vDocPos / uDocSize);
+            if (l.a > 0.002) col = mix(col, l.rgb / l.a, vColor.a * l.a);
+        }
+        o = vec4(col * c, c);
     }
 }
 """

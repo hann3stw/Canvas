@@ -1,5 +1,7 @@
 package com.hannes.canvas
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -54,6 +56,27 @@ class MainActivity : ComponentActivity() {
         root.addView(canvasView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(compose, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        if (savedInstanceState == null) handleImportIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleImportIntent(intent)
+    }
+
+    /** "Open with Canvas" / "Share to Canvas" for Procreate brush files. */
+    private fun handleImportIntent(intent: Intent?) {
+        val uri: Uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND ->
+                if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return
+        (application as CanvasApp).controller.importBrushes(this, uri)
+        // don't import the same file again after a configuration change
+        intent?.action = Intent.ACTION_MAIN
     }
 
     @Composable
