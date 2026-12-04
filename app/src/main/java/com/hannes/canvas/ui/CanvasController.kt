@@ -33,7 +33,7 @@ import com.hannes.canvas.engine.CanvasEngine
 import com.hannes.canvas.engine.LayerProps
 import com.hannes.canvas.engine.LayersState
 
-enum class Tool { BRUSH, ERASER, SMUDGE }
+enum class Tool { BRUSH, ERASER, SMUDGE, FILL }
 
 /** Short on-screen message describing the action that was triggered. */
 data class Feedback(
@@ -53,6 +53,8 @@ interface CanvasBridge {
     fun redo()
     fun clearLayer()
     fun fitToScreen()
+    /** Flood fill at a position in view (= window) pixels. */
+    fun fillAtView(x: Float, y: Float)
     /** Runs a layer operation on the GL thread and redraws. */
     fun layers(op: CanvasEngine.() -> Unit)
 }
@@ -84,7 +86,7 @@ class CanvasController(
 
     /** The brush the given tool paints with. */
     fun brushFor(tool: Tool): Brush = when (tool) {
-        Tool.BRUSH -> _brush.value
+        Tool.BRUSH, Tool.FILL -> _brush.value
         Tool.ERASER -> _eraserBrush.value
         Tool.SMUDGE -> _smudgeBrush.value
     }
@@ -112,6 +114,24 @@ class CanvasController(
     /** Colors the user saved in the color panel ("My colors"). */
     private val _customColors = MutableStateFlow<List<Int>>(emptyList())
     val customColors: StateFlow<List<Int>> = _customColors.asStateFlow()
+
+    /** Fill: color tolerance 0..1, rim under line edges in px, region from all layers or the current one. */
+    var fillTolerance: Float = 0.2f
+        set(v) { field = v.coerceIn(0f, 1f); scheduleSave() }
+    var fillExpand: Int = 2
+        set(v) { field = v.coerceIn(0, 10); scheduleSave() }
+    var fillAllLayers: Boolean = true
+        set(v) { field = v; scheduleSave() }
+
+    /** Color drop: position (window px) of the color dragged from the color button, null if none. */
+    private val _colorDrop = MutableStateFlow<androidx.compose.ui.geometry.Offset?>(null)
+    val colorDrop: StateFlow<androidx.compose.ui.geometry.Offset?> = _colorDrop.asStateFlow()
+    fun dragColor(at: androidx.compose.ui.geometry.Offset?) { _colorDrop.value = at }
+    fun dropColor() {
+        val at = _colorDrop.value ?: return
+        _colorDrop.value = null
+        bridge?.fillAtView(at.x, at.y)
+    }
 
     /** Last used tab of the color panel. */
     var colorTab: Int = 0
@@ -193,7 +213,7 @@ class CanvasController(
 
     fun selectBrush(b: Brush) {
         when (_tool.value) {
-            Tool.BRUSH -> _brush.value = b
+            Tool.BRUSH, Tool.FILL -> _brush.value = b
             Tool.ERASER -> _eraserBrush.value = b
             Tool.SMUDGE -> _smudgeBrush.value = b
         }
@@ -284,6 +304,9 @@ class CanvasController(
             .putString("recent", _recentColors.value.joinToString(","))
             .putString("custom_colors", _customColors.value.joinToString(","))
             .putInt("color_tab", colorTab)
+            .putFloat("fill_tolerance", fillTolerance)
+            .putInt("fill_expand", fillExpand)
+            .putBoolean("fill_all_layers", fillAllLayers)
             .apply()
     }
 
@@ -300,6 +323,9 @@ class CanvasController(
         _recentColors.value = prefs.getString("recent", "")!!.split(',').mapNotNull { it.toIntOrNull() }
         _customColors.value = prefs.getString("custom_colors", "")!!.split(',').mapNotNull { it.toIntOrNull() }
         colorTab = prefs.getInt("color_tab", 0)
+        fillTolerance = prefs.getFloat("fill_tolerance", 0.2f)
+        fillExpand = prefs.getInt("fill_expand", 2)
+        fillAllLayers = prefs.getBoolean("fill_all_layers", true)
         loadSliders()
     }
 

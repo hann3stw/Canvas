@@ -87,7 +87,7 @@ class CanvasView(
 
     // --------------------------------------------------------- stylus state
 
-    private enum class StrokeMode { NONE, DRAW, PICK, IGNORE }
+    private enum class StrokeMode { NONE, DRAW, PICK, FILL, IGNORE }
 
     private var mode = StrokeMode.NONE
     private var stylusPointerId = -1
@@ -315,6 +315,7 @@ class CanvasView(
         }
         if (e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER) tool = Tool.ERASER
         if (mode == StrokeMode.DRAW && controller.eyedropper.value) mode = StrokeMode.PICK
+        if (mode == StrokeMode.DRAW && tool == Tool.FILL) mode = StrokeMode.FILL
 
         when (mode) {
             StrokeMode.PICK -> {
@@ -394,6 +395,8 @@ class CanvasView(
                 renderer?.commit()
             }
             StrokeMode.PICK -> controller.finishPick(lastPickedColor)
+            // fill where the pen lifts (a tap, or after moving to the right spot)
+            StrokeMode.FILL -> if (!canceled && idx >= 0) fillAtView(e.getX(idx), e.getY(idx))
             else -> Unit
         }
         mode = StrokeMode.NONE
@@ -489,6 +492,21 @@ class CanvasView(
     override fun onLayersChanged(state: com.hannes.canvas.engine.LayersState) = controller.onLayersChanged(state)
 
     override fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap) = controller.onLayerThumbnail(id, bitmap)
+
+    override fun fillAtView(x: Float, y: Float) {
+        val d = toDoc(x, y)
+        val dx = d[0]
+        val dy = d[1]
+        val color = controller.color.value
+        val tol = controller.fillTolerance
+        val expand = controller.fillExpand
+        val all = controller.fillAllLayers
+        renderer?.execute {
+            engine.runGl {
+                if (fill(dx, dy, color, tol, expand, all)) renderer?.renderMultiBufferedLayer(emptyList())
+            }
+        }
+    }
 
     override fun layers(op: CanvasEngine.() -> Unit) {
         renderer?.execute {

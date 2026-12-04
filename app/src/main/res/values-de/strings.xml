@@ -289,4 +289,13 @@
     <string name="color_my_colors">Meine Farben</string>
     <string name="color_add">Aktuelle Farbe speichern</string>
     <string name="color_my_colors_hint">+ speichert die aktuelle Farbe · Farbe lange drücken zum Entfernen</string>
+    <string name="tool_fill">Füllen</string>
+    <string name="fill_tolerance">Toleranz %1$d %%</string>
+    <string name="fill_tolerance_desc">Wie ähnlich eine Farbe der angetippten sein muss, um mitgefüllt zu werden</string>
+    <string name="fill_expand">Erweitern %1$d px</string>
+    <string name="fill_expand_desc">Füllt etwas unter die Linienränder, damit kein heller Rand bleibt (die Linien bleiben oben)</string>
+    <string name="fill_reference">Fläche erkennen auf</string>
+    <string name="fill_ref_all">Allen Ebenen</string>
+    <string name="fill_ref_layer">Aktueller Ebene</string>
+    <string name="fill_hint">Mit dem Stift auf eine Fläche tippen. Du kannst auch den Farbkreis oben auf die Leinwand ziehen.</string>
 </resources>

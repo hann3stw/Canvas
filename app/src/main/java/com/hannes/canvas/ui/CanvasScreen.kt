@@ -58,6 +58,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -84,7 +90,25 @@ fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEdi
         EyedropperHint(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
         SizePreview(controller, Modifier.align(Alignment.Center))
         LoupeOverlay(controller)
+        ColorDropOverlay(controller)
     }
+}
+
+/** The color being dragged from the color button (color drop). */
+@Composable
+private fun ColorDropOverlay(controller: CanvasController) {
+    val at by controller.colorDrop.collectAsState()
+    val color by controller.color.collectAsState()
+    val p = at ?: return
+    val d = with(LocalDensity.current) { 40.dp.toPx() }
+    Box(
+        Modifier
+            .offset { IntOffset((p.x - d / 2).roundToInt(), (p.y - d / 2).roundToInt()) }
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Color(color))
+            .border(3.dp, Color.White, CircleShape)
+    )
 }
 
 @Composable
@@ -125,6 +149,8 @@ private fun TopBar(
     val onImport = { importPicker.launch(arrayOf("*/*")) }
     var colorOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
+    var fillOpen by remember { mutableStateOf(false) }
+    var colorButtonPos by remember { mutableStateOf(Offset.Zero) }
 
     Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
         Row(
@@ -202,7 +228,13 @@ private fun TopBar(
                 if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
             Box {
-                BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
+                Box {
+                BarIcon(Icons.Filled.FormatColorFill, stringResource(R.string.tool_fill), selected = tool == Tool.FILL) {
+                    if (tool == Tool.FILL) fillOpen = true else controller.setTool(Tool.FILL)
+                }
+                if (fillOpen) FillOptionsPopup(controller) { fillOpen = false }
+            }
+            BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
                 if (layersOpen) LayersPopup(controller) { layersOpen = false }
             }
             Box(Modifier.padding(start = 6.dp, end = 6.dp)) {
@@ -212,6 +244,21 @@ private fun TopBar(
                         .clip(CircleShape)
                         .background(Color(color))
                         .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        .onGloballyPositioned { colorButtonPos = it.positionInRoot() }
+                        // drag the color onto the canvas to fill an area (color drop)
+                        .pointerInput(Unit) {
+                            var pos = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { pos = colorButtonPos + it; controller.dragColor(pos) },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    pos += amount
+                                    controller.dragColor(pos)
+                                },
+                                onDragEnd = { controller.dropColor() },
+                                onDragCancel = { controller.dragColor(null) },
+                            )
+                        }
                         .clickable { colorOpen = true }
                 )
                 if (colorOpen) ColorPopup(controller) { colorOpen = false }

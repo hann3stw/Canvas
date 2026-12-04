@@ -26,7 +26,7 @@ Procreate-style drawing app for Android (optimized for Samsung Galaxy Tab S8 + S
       reservoir that picks up, drags and mixes the color underneath
 - [x] Phase 3 – layers: add, delete, duplicate, reorder by drag, merge down, opacity, blend modes, alpha lock,
       clipping masks, visibility, rename, thumbnails, background color; layer changes are undoable
-- [ ] Phase 4 – color picker (done: classic square + hue, HSB / RGB / hex values, palettes, my colors), selection, transform, fill
+- [ ] Phase 4 – color picker (done: classic square + hue, HSB / RGB / hex values, palettes, my colors; fill: bucket with tolerance / expand / reference, color drop), selection, transform
 - [ ] Phase 5 – reference images
 - [ ] Phase 6 – gallery, saving, export
 - [ ] Phase 7 – timelapse

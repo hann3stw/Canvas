@@ -1119,6 +1119,35 @@ class CanvasEngine(
         )
     }
 
+    // ------------------------------------------------------------ fill
+
+    /**
+     * Flood fill at a document position on the current layer. The region is found on the current
+     * layer or on the visible picture ([allLayers]); see [FloodFill].
+     * @return false if nothing was filled.
+     */
+    fun fill(x: Float, y: Float, color: Int, tolerance: Float, expand: Int, allLayers: Boolean): Boolean {
+        val doc = document ?: return false
+        val layer = doc.current ?: return false
+        if (strokeActive || !layer.visible) return false
+        val ix = x.toInt()
+        val iy = y.toInt()
+        if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
+        val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand) ?: return false
+        val r = res.rect
+        val before = readRegion(layer.target, r)
+        val after = before.copyOf()
+        FloodFill.apply(after, res.mask, color, layer.alphaLock)
+        if (after.contentEquals(before)) return false
+        undo.push(PixelPatch(layer.id, r, PatchData.of(before)))
+        writeRegion(layer.target, r, after)
+        compositeRegion(r)
+        notifyHistory()
+        refreshThumbnail(layer)
+        return true
+    }
+
     // ------------------------------------------------------- thumbnails
 
     /** Thumbnails are only rendered while the layers panel is open (readPixels stalls the GPU). */
