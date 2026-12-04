@@ -261,5 +261,5 @@
     <string name="pen_test">Stift-Test</string>
     <string name="pen_test_hint">Hier mit dem Stift zeichnen oder darüber schweben</string>
     <string name="pen_test_values">Druck %1$d %%   ·   Neigung %2$d° (max %3$d°)   ·   Richtung %4$d°</string>
-    <string name="pen_test_desc">Neigung ist der Winkel aus der Senkrechten. Bleistift, Buntstift, Kreide und Kohle zeichnen ab etwa 30° mit der Seite der Mine. Bleibt die Neigung immer 0°, meldet das Gerät sie nicht.</string>
+    <string name="pen_test_desc">Neigung ist der Winkel aus der Senkrechten. Bleistift, Buntstift, Kreide und Kohle zeichnen ab etwa 50° mit der Seite der Mine. Bleibt die Neigung immer 0°, meldet das Gerät sie nicht.</string>
 </resources>

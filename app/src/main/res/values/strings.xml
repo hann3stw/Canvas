@@ -266,5 +266,5 @@
     <string name="pen_test">Pen test</string>
     <string name="pen_test_hint">Draw or hover here with the pen</string>
     <string name="pen_test_values">Pressure %1$d %%   ·   Tilt %2$d° (max %3$d°)   ·   Direction %4$d°</string>
-    <string name="pen_test_desc">Tilt is the angle from upright. Pencil, colored pencil, chalk and charcoal draw with the side of the lead from about 30°. If tilt always stays 0°, the device does not report it.</string>
+    <string name="pen_test_desc">Tilt is the angle from upright. Pencil, colored pencil, chalk and charcoal draw with the side of the lead from about 50°. If tilt always stays 0°, the device does not report it.</string>
 </resources>

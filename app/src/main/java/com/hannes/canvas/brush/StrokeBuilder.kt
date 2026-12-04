@@ -302,7 +302,7 @@ class StrokeBuilder {
     }
 
     /**
-     * How far the pen lies on its side, 0..1. In a normal writing grip (up to ~28° from upright)
+     * How far the pen lies on its side, 0..1. In a normal writing grip (up to 50° from upright)
      * the tip draws; from there the side of the lead touches more and more, fully at ~60°
      * (about the most a stylus reports).
      */
@@ -441,8 +441,8 @@ class StrokeBuilder {
         /** Floats per control point: x, y, pressure, tilt, orientation. */
         const val CP = 5
         /** Pen tilt (radians from upright) where the side of the lead starts / fully touches. */
-        const val TILT_SIDE_START = 0.5f
-        const val TILT_SIDE_FULL = 1.05f
+        const val TILT_SIDE_START = 0.87f // 50°
+        const val TILT_SIDE_FULL = 1.05f // 60°
     }
 }
 
