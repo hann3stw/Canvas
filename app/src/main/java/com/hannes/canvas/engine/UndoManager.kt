@@ -126,6 +126,26 @@ class LayerPropsChange(private val id: Long, private val before: LayerProps, pri
     override fun redo(engine: CanvasEngine) { engine.document?.layerById(id)?.setProps(after) }
 }
 
+/** A change of the selection: swaps a region of the mask (and whether a selection exists). */
+class SelectionPatch(
+    private val rect: IRect,
+    private var data: PatchData,
+    private var otherActive: Boolean,
+) : UndoEntry {
+    override val sizeBytes: Long get() = data.size + 64
+    /** Nothing to recomposite, the outline is drawn on the display. */
+    override val dirty: IRect get() = IRect()
+
+    private fun swap(engine: CanvasEngine) {
+        val (cur, was) = engine.swapSelection(rect, data.get(rect.width * rect.height), otherActive)
+        data = PatchData.of(cur)
+        otherActive = was
+    }
+
+    override fun undo(engine: CanvasEngine) = swap(engine)
+    override fun redo(engine: CanvasEngine) = swap(engine)
+}
+
 /** Several entries that are undone / redone together (in reverse order on undo). */
 class CompoundEntry(private val entries: List<UndoEntry>) : UndoEntry {
     override val sizeBytes: Long get() = entries.sumOf { it.sizeBytes }

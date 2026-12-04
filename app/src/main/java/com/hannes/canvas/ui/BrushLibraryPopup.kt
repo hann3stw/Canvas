@@ -102,7 +102,7 @@ fun BrushLibraryPopup(
     val favIds by library.favorites.collectAsState()
     val chosenSet by controller.librarySet.collectAsState()
     val importing by controller.importing.collectAsState()
-    val current = when (tool) { Tool.ERASER -> eraser; Tool.SMUDGE -> smudge; Tool.BRUSH, Tool.FILL -> brush }
+    val current = when (tool) { Tool.ERASER -> eraser; Tool.SMUDGE -> smudge; Tool.BRUSH, Tool.FILL, Tool.SELECT -> brush }
 
     val setId = chosenSet?.takeIf { id -> id == BrushLibrary.SET_FAVORITES || sets.any { it.id == id } }
         ?: library.setOf(current.id)
@@ -122,7 +122,7 @@ fun BrushLibraryPopup(
                     when (tool) {
                         Tool.ERASER -> R.string.eraser_library
                         Tool.SMUDGE -> R.string.smudge_library
-                        Tool.BRUSH, Tool.FILL -> R.string.brush_library
+                        Tool.BRUSH, Tool.FILL, Tool.SELECT -> R.string.brush_library
                     }
                 ),
                 fontWeight = FontWeight.SemiBold,

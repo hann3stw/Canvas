@@ -37,14 +37,16 @@ data class StrokeStyle(
     /** Per-stroke offset into the pigment cloud texture. */
     val noiseX: Float = 0f,
     val noiseY: Float = 0f,
+    /** Painting a selection instead of pixels: 0 no, 1 adding, 2 subtracting. */
+    val select: Int = 0,
 ) {
     /** Color mixing paint: every dab goes straight onto the layer and mixes with what is there. */
-    val paint: Boolean get() = !erase && !smudge && brush.colorPickup > 0f
+    val paint: Boolean get() = !erase && !smudge && select == 0 && brush.colorPickup > 0f
     /** Dabs are applied to the layer one by one (smudge, color mixing) instead of via the stroke buffer. */
     val direct: Boolean get() = smudge || paint
 
     /** Neighbourhood radius for wet edges, 0 if the brush has none. */
-    val edgeRadius: Float get() = if (brush.wetEdges > 0f && !erase && !smudge) (sizePx * 0.16f).coerceIn(2f, 36f) else 0f
+    val edgeRadius: Float get() = if (brush.wetEdges > 0f && !erase && !smudge && select == 0) (sizePx * 0.16f).coerceIn(2f, 36f) else 0f
 }
 
 /** A batch of dabs sent from the input thread to the GL thread. */
@@ -69,6 +71,7 @@ interface EngineListener {
     fun onDocumentReady(width: Int, height: Int)
     fun onLayersChanged(state: LayersState)
     fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap)
+    fun onSelectionChanged(active: Boolean)
 }
 
 /**
@@ -112,6 +115,7 @@ class CanvasEngine(
     private var progBake = 0
     private var progDab = 0
     private var progMix = 0
+    private var progSelBake = 0
     /** Float render targets available (stroke coverage, paint reservoir). */
     private var floatTargets = false
     /** Paint reservoir of color mixing brushes: even / odd dab texels (ping-pong). */
@@ -179,6 +183,7 @@ class CanvasEngine(
         progBake = Gl.program(Shaders.RECT_VS, Shaders.STROKE_BAKE_FS)
         progDab = Gl.program(Shaders.DAB_VS, Shaders.DAB_FS)
         progMix = Gl.program(Shaders.RECT_VS, Shaders.MIX_FS)
+        progSelBake = Gl.program(Shaders.RECT_VS, Shaders.SEL_BAKE_FS)
         Matrix.orthoM(mixProj, 0, 0f, MIX_RES_SIZE.toFloat(), 0f, 1f, -1f, 1f)
 
         val bufs = IntArray(2)
@@ -335,7 +340,18 @@ class CanvasEngine(
         GLES30.glUseProgram(progDisplay)
         bindTex(0, compA.texture, progDisplay, "uTex")
         GLES30.glUniform2f(loc(progDisplay, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+        val st = strokeStyle
+        val selStroke = if (strokeActive && st != null) st.select else 0
+        GLES30.glUniform1i(loc(progDisplay, "uSelStroke"), selStroke)
+        bindTex(2, stroke.texture, progDisplay, "uSelCov")
+        bindTex(3, pred.texture, progDisplay, "uSelPred")
+        val showSel = selActive && selTarget != null
+        GLES30.glUniform1i(loc(progDisplay, "uHasSel"), if (showSel) 1 else 0)
+        bindTex(1, selTarget?.texture ?: 0, progDisplay, "uSel")
+        GLES30.glUniform2f(loc(progDisplay, "uSelOffset"), selOffsetX, selOffsetY)
+        GLES30.glUniform1f(loc(progDisplay, "uAntPhase"), ((android.os.SystemClock.uptimeMillis() / 140L) % 1000L).toFloat())
         drawRect(progDisplay, screenMvp, 0f, 0f, docWidth.toFloat(), docHeight.toFloat())
+        unbindTextures(4)
     }
 
     // ------------------------------------------------------------- strokes
@@ -382,7 +398,7 @@ class CanvasEngine(
         }
         stroke.bind()
         drawDabs(d, docProj, MODE_COVERAGE, style)
-        if (style.brush.hasColorDynamics && !style.erase) {
+        if (style.brush.hasColorDynamics && !style.erase && style.select == 0) {
             colorTarget().bind()
             drawDabs(d, docProj, MODE_DAB_COLOR, style)
         }
@@ -533,6 +549,7 @@ class CanvasEngine(
             GLES30.glUniform1i(loc(progDab, "uMixBase"), mixBase.coerceAtLeast(0))
             bindTex(5, res[0].texture, progDab, "uRes0")
             bindTex(6, res[1].texture, progDab, "uRes1")
+            setSelUniforms(progDab, 7)
             GLES30.glDisable(GLES30.GL_BLEND)
         } else if (mode == MODE_SMUDGE) {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 3)
@@ -540,6 +557,7 @@ class CanvasEngine(
             GLES30.glUniform2f(loc(progDab, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
             GLES30.glUniform2f(loc(progDab, "uDelta"), smudgeDelta[0], smudgeDelta[1])
             setColorUniform(progDab, "uColor", style.color, style.opacity)
+            setSelUniforms(progDab, 7)
             GLES30.glDisable(GLES30.GL_BLEND)
         } else if (mode == MODE_DAB_COLOR) {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 2)
@@ -571,7 +589,8 @@ class CanvasEngine(
         GLES30.glBindVertexArray(0)
         GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
         GLES30.glDisable(GLES30.GL_BLEND)
-        for (unit in 6 downTo 0) {
+        GLES30.glUniform1i(loc(progDab, "uUseSel"), 0)
+        for (unit in 7 downTo 0) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         }
@@ -592,6 +611,10 @@ class CanvasEngine(
             clearStrokeRegion(r)
             return
         }
+        if (style.select != 0) {
+            bakeSelectionStroke(r, style)
+            return
+        }
         val before = readRegion(layer.target, r)
         undo.push(PixelPatch(layer.id, r, PatchData.of(before)))
 
@@ -610,7 +633,7 @@ class CanvasEngine(
         bindTex(0, compB.texture, progBake, "uLayerCopy")
         setStrokeUniforms(progBake, style, layer.alphaLock, usePred = false)
         drawRect(progBake, docProj, r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
-        unbindTextures(8)
+        unbindTextures(10)
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
 
         clearStrokeRegion(r)
@@ -792,7 +815,8 @@ class CanvasEngine(
             bindTex(1, layer.target.texture, progComposite, "uLayer")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
             GLES30.glUniform1i(loc(progComposite, "uMode"), layer.blendMode.glId)
-            val withStroke = strokeActive && style != null && !style.direct && index == doc.currentIndex
+            val withStroke = strokeActive && style != null && !style.direct && style.select == 0 &&
+                index == doc.currentIndex
             if (withStroke) {
                 setStrokeUniforms(progComposite, style!!, layer.alphaLock, usePred = true)
             } else {
@@ -810,12 +834,13 @@ class CanvasEngine(
             )
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        unbindTextures(9)
+        unbindTextures(10)
     }
 
     /**
      * Stroke uniforms of [Shaders.STROKE_LIB]. Texture units: 2 stroke, 3 prediction,
-     * 4 per-dab color, 5 paper, 6 pigment clouds, 7 fine grain (0 and 1 belong to the calling shader).
+     * 4 per-dab color, 5 paper, 6 pigment clouds, 7 fine grain, 9 selection (0 and 1 belong to the
+     * calling shader, 8 to the composite).
      */
     private fun setStrokeUniforms(prog: Int, style: StrokeStyle, alphaLock: Boolean, usePred: Boolean) {
         val b = style.brush
@@ -848,6 +873,14 @@ class CanvasEngine(
         GLES30.glUniform1f(loc(prog, "uBurnish"), if (b.pigmentLayering) 1f else 0f)
         bindTex(7, textureFor(PaperType.FINE, repeat = true), prog, "uFine")
         GLES30.glUniform1f(loc(prog, "uFineScale"), PaperType.FINE_SIZE.toFloat())
+        setSelUniforms(prog, 9)
+    }
+
+    /** Paint only inside the selection (if there is one). */
+    private fun setSelUniforms(prog: Int, unit: Int) {
+        val on = selActive && selTarget != null
+        GLES30.glUniform1i(loc(prog, "uUseSel"), if (on) 1 else 0)
+        bindTex(unit, if (on) selTarget!!.texture else 0, prog, "uSel")
     }
 
     private fun unbindTextures(count: Int) {
@@ -882,6 +915,10 @@ class CanvasEngine(
 
     fun clearCurrentLayer() {
         ensureInit()
+        if (selActive) {
+            clearSelectedPixels()
+            return
+        }
         val layer = document?.current ?: return
         val r = IRect(0, 0, docWidth, docHeight)
         undo.push(PixelPatch(layer.id, r, PatchData.of(readRegion(layer.target, r))))
@@ -935,6 +972,7 @@ class CanvasEngine(
     }
 
     private fun afterHistoryStep(e: UndoEntry) {
+        if (e is SelectionPatch) return
         if (e !is PixelPatch) publishLayers()
         document?.layers?.forEach { refreshThumbnail(it) }
     }
@@ -1139,12 +1177,233 @@ class CanvasEngine(
         val before = readRegion(layer.target, r)
         val after = before.copyOf()
         FloodFill.apply(after, res.mask, color, layer.alphaLock)
+        if (selActive) SelectionMask.limit(before, after, maskArray(), docWidth, r)
         if (after.contentEquals(before)) return false
         undo.push(PixelPatch(layer.id, r, PatchData.of(before)))
         writeRegion(layer.target, r, after)
         compositeRegion(r)
         notifyHistory()
         refreshThumbnail(layer)
+        return true
+    }
+
+    // ------------------------------------------------------------ selection
+
+    /** Selection mask (one byte per document pixel); all zero while there is no selection. */
+    private var selMask: ByteArray? = null
+    private var selActive = false
+    /** The mask on the GPU (R8), for painting inside the selection and the outline. */
+    private var selTarget: RenderTarget? = null
+    /** Offset of the selection outline while it is dragged (document px), set by the UI thread. */
+    @Volatile var selOffsetX = 0f
+    @Volatile var selOffsetY = 0f
+
+    val hasSelection: Boolean get() = selActive
+
+    private fun maskArray(): ByteArray = selMask ?: ByteArray(docWidth * docHeight).also { selMask = it }
+
+    private fun uploadSel(area: IRect) {
+        val m = selMask ?: return
+        val r = area.copy()
+        r.clip(docWidth, docHeight)
+        if (r.isEmpty) return
+        val t = selTarget ?: RenderTarget(docWidth, docHeight, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE)
+            .also { selTarget = it }
+        val buf = ByteBuffer.allocateDirect(r.width * r.height).order(ByteOrder.nativeOrder())
+        for (y in r.top until r.bottom) buf.put(m, y * docWidth + r.left, r.width)
+        buf.position(0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.texture)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexSubImage2D(
+            GLES30.GL_TEXTURE_2D, 0, r.left, r.top, r.width, r.height,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf
+        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+    }
+
+    private fun readSel(r: IRect): ByteArray {
+        val m = maskArray()
+        val out = ByteArray(r.width * r.height)
+        for (y in 0 until r.height) System.arraycopy(m, (r.top + y) * docWidth + r.left, out, y * r.width, r.width)
+        return out
+    }
+
+    private fun writeSel(r: IRect, data: ByteArray) {
+        val m = maskArray()
+        for (y in 0 until r.height) System.arraycopy(data, y * r.width, m, (r.top + y) * docWidth + r.left, r.width)
+    }
+
+    private fun publishSelection() {
+        val a = selActive
+        main.post { listener.onSelectionChanged(a) }
+    }
+
+    /** Undo / redo of a selection change: swaps the stored region and active state with the current ones. */
+    internal fun swapSelection(r: IRect, data: ByteArray, active: Boolean): Pair<ByteArray, Boolean> {
+        val cur = readSel(r)
+        writeSel(r, data)
+        val was = selActive
+        selActive = active
+        uploadSel(r)
+        publishSelection()
+        return cur to was
+    }
+
+    /** Changes the selection as one undo step; [area] is the region [change] may modify. */
+    private fun editSelection(area: IRect, change: (ByteArray) -> Unit) {
+        if (strokeActive) return
+        val r = area.copy()
+        r.clip(docWidth, docHeight)
+        if (r.isEmpty) return
+        val m = maskArray()
+        val before = readSel(r)
+        val wasActive = selActive
+        change(m)
+        selActive = SelectionMask.bounds(m, docWidth, docHeight) != null
+        if (!wasActive && !selActive) return
+        undo.push(SelectionPatch(r, PatchData.of(before), wasActive))
+        uploadSel(r)
+        notifyHistory()
+        publishSelection()
+    }
+
+    /** Lasso, rectangle and ellipse: [pts] is a closed polygon in document px. */
+    fun selectPolygon(pts: FloatArray, op: SelectOp) {
+        val res = SelectionMask.rasterPolygon(pts, docWidth, docHeight)
+        if (res == null) {
+            if (op == SelectOp.NEW) deselect()
+            return
+        }
+        applyShape(res.first, res.second, op)
+    }
+
+    /** Magic wand: the connected area at a document position (see [FloodFill]). */
+    fun selectWand(x: Float, y: Float, tolerance: Float, expand: Int, gap: Int, allLayers: Boolean, op: SelectOp) {
+        val layer = document?.current ?: return
+        val ix = x.toInt()
+        val iy = y.toInt()
+        if (ix !in 0 until docWidth || iy !in 0 until docHeight) return
+        val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap) ?: return
+        val shape = ByteArray(res.mask.size) { if (res.mask[it] != 0.toByte()) -1 else 0 }
+        applyShape(res.rect, shape, op)
+    }
+
+    private fun applyShape(r: IRect, shape: ByteArray, op: SelectOp) {
+        val area = if (op == SelectOp.NEW && selActive) fullRect else r
+        editSelection(area) { m ->
+            if (op == SelectOp.NEW) java.util.Arrays.fill(m, 0.toByte())
+            SelectionMask.combine(m, docWidth, r, shape, op)
+        }
+    }
+
+    /** Selection painting: adds the stroke coverage to the selection or removes it. */
+    private fun bakeSelectionStroke(r: IRect, style: StrokeStyle) {
+        GLES30.glDisable(GLES30.GL_BLEND)
+        compB.bind()
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glScissor(r.left, r.top, r.width, r.height)
+        GLES30.glUseProgram(progSelBake)
+        bindTex(0, stroke.texture, progSelBake, "uStroke")
+        GLES30.glUniform2f(loc(progSelBake, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+        GLES30.glUniform1f(loc(progSelBake, "uOpacity"), style.opacity)
+        drawRect(progSelBake, docProj, r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
+        unbindTextures(1)
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        val px = readRegion(compB, r)
+        val cov = ByteArray(r.width * r.height) { px[it * 4] }
+        clearStrokeRegion(r)
+        editSelection(r) { m ->
+            SelectionMask.combine(m, docWidth, r, cov, if (style.select == 2) SelectOp.SUBTRACT else SelectOp.ADD)
+        }
+    }
+
+    fun selectAll() = editSelection(fullRect) { java.util.Arrays.fill(it, (-1).toByte()) }
+
+    fun deselect() {
+        selOffsetX = 0f; selOffsetY = 0f
+        if (selActive) editSelection(fullRect) { java.util.Arrays.fill(it, 0.toByte()) }
+    }
+
+    fun invertSelection() = editSelection(fullRect) { SelectionMask.invert(it) }
+
+    /** Soft edge of [radius] document px. */
+    fun featherSelection(radius: Int) {
+        if (!selActive || radius <= 0) return
+        val b = SelectionMask.bounds(maskArray(), docWidth, docHeight) ?: return
+        val area = IRect(b.left - radius * 2, b.top - radius * 2, b.right + radius * 2, b.bottom + radius * 2)
+        area.clip(docWidth, docHeight)
+        editSelection(area) { SelectionMask.feather(it, docWidth, docHeight, area, radius) }
+    }
+
+    /** Moves the selection outline (not the pixels) by whole document px. */
+    fun moveSelection(dx: Int, dy: Int) {
+        selOffsetX = 0f; selOffsetY = 0f
+        if (!selActive || (dx == 0 && dy == 0)) return
+        editSelection(fullRect) { SelectionMask.shift(it, docWidth, docHeight, dx, dy) }
+    }
+
+    private fun selectionBounds(): IRect? = if (selActive) SelectionMask.bounds(maskArray(), docWidth, docHeight) else null
+
+    /** Deletes the selected pixels of the current layer. */
+    fun clearSelectedPixels() {
+        val layer = document?.current ?: return
+        if (strokeActive) return
+        val r = selectionBounds() ?: return
+        if (layer.alphaLock) return
+        val before = readRegion(layer.target, r)
+        val after = ByteArray(before.size)
+        SelectionMask.limit(before, after, maskArray(), docWidth, r)
+        commitPixels(layer, r, before, after)
+    }
+
+    /** Fills the selection on the current layer with [color]. */
+    fun fillSelection(color: Int) {
+        val layer = document?.current ?: return
+        if (strokeActive) return
+        val r = selectionBounds() ?: return
+        val before = readRegion(layer.target, r)
+        val after = before.copyOf()
+        FloodFill.apply(after, ByteArray(r.width * r.height) { FloodFill.CORE }, color, layer.alphaLock)
+        SelectionMask.limit(before, after, maskArray(), docWidth, r)
+        commitPixels(layer, r, before, after)
+    }
+
+    private fun commitPixels(layer: Layer, r: IRect, before: ByteArray, after: ByteArray) {
+        if (after.contentEquals(before)) return
+        undo.push(PixelPatch(layer.id, r, PatchData.of(before)))
+        writeRegion(layer.target, r, after)
+        compositeRegion(r)
+        notifyHistory()
+        refreshThumbnail(layer)
+    }
+
+    /** Copies (or cuts, [cut]) the selected pixels of the current layer onto a new layer above it. */
+    fun selectionToNewLayer(cut: Boolean): Boolean {
+        val doc = document ?: return false
+        val layer = doc.current ?: return false
+        if (strokeActive || doc.layers.size >= maxLayers) return false
+        val r = selectionBounds() ?: return false
+        val px = readRegion(layer.target, r)
+        val copy = px.copyOf()
+        SelectionMask.limit(ByteArray(px.size), copy, maskArray(), docWidth, r)
+        val entries = ArrayList<UndoEntry>()
+        if (cut && !layer.alphaLock) {
+            val rest = ByteArray(px.size)
+            SelectionMask.limit(px, rest, maskArray(), docWidth, r)
+            entries.add(PixelPatch(layer.id, r, PatchData.of(px)))
+            writeRegion(layer.target, r, rest)
+            refreshThumbnail(layer)
+        }
+        val index = doc.currentIndex + 1
+        val nl = Layer(doc.newLayerId(), nextLayerName(doc), RenderTarget(docWidth, docHeight))
+        writeRegion(nl.target, r, copy)
+        doc.layers.add(index, nl)
+        doc.currentIndex = index
+        entries.add(LayerPresence(nl.id, index, null, presentAfter = true))
+        undo.push(CompoundEntry(entries))
+        afterLayerChange()
+        refreshThumbnail(nl)
         return true
     }
 

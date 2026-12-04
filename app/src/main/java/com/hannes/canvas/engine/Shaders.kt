@@ -67,6 +67,8 @@ uniform float uPaperScale; // document px per paper tile
 uniform sampler2D uClouds;
 uniform float uCloudScale;
 uniform vec2 uNoiseOffset;
+uniform int uUseSel;       // paint only inside the selection
+uniform sampler2D uSel;
 
 float covAt(vec2 doc) {
     vec2 uv = doc / uDocSize;
@@ -131,6 +133,7 @@ float strokeAlpha(vec2 doc) {
 
 vec4 applyStroke(vec4 s, vec2 doc) {
     float k = clamp(strokeAlpha(doc) * uStrokeColor.a, 0.0, 1.0);
+    if (uUseSel == 1) k *= texture(uSel, doc / uDocSize).r;
     if (k <= 0.0) return s;
     if (uStrokeMode == 2) return s * (1.0 - k);
     vec3 sc = uStrokeColor.rgb;
@@ -209,7 +212,21 @@ precision highp float;
 in vec2 vDoc;
 uniform sampler2D uTex;
 uniform vec2 uDocSize;
+uniform int uHasSel;        // draw the selection outline
+uniform sampler2D uSel;
+uniform vec2 uSelOffset;    // selection being moved (document px)
+uniform float uAntPhase;
+uniform int uSelStroke;     // painting a selection: 1 adding, 2 subtracting
+uniform sampler2D uSelCov;
+uniform sampler2D uSelPred;
 out vec4 o;
+
+bool selIn(vec2 p) {
+    vec2 q = p - uSelOffset;
+    if (q.x < 0.0 || q.y < 0.0 || q.x > uDocSize.x || q.y > uDocSize.y) return false;
+    return textureLod(uSel, q / uDocSize, 0.0).r >= 0.5;
+}
+
 void main() {
     // Footprint of this screen pixel in document pixels (handles zoom and rotation).
     vec2 dx = dFdx(vDoc);
@@ -236,6 +253,23 @@ void main() {
     float k = mod(floor(vDoc.x / 24.0) + floor(vDoc.y / 24.0), 2.0);
     vec3 bg = mix(vec3(0.78), vec3(0.92), k);
     vec3 rgb = c.rgb + bg * (1.0 - c.a);
+    if (uSelStroke != 0) {
+        vec2 uv = vDoc / uDocSize;
+        float cv = clamp(max(texture(uSelCov, uv).r, texture(uSelPred, uv).r), 0.0, 1.0);
+        vec3 tint = uSelStroke == 1 ? vec3(0.25, 0.55, 1.0) : vec3(1.0, 0.3, 0.3);
+        rgb = mix(rgb, tint, 0.5 * cv);
+    }
+    if (uHasSel == 1) {
+        // marching ants: dashes along the 50 % contour, about 3 screen px wide
+        vec2 ex = dx * 1.5;
+        vec2 ey = dy * 1.5;
+        bool inside = selIn(vDoc);
+        if (selIn(vDoc + ex) != inside || selIn(vDoc - ex) != inside ||
+            selIn(vDoc + ey) != inside || selIn(vDoc - ey) != inside) {
+            float d = mod(floor((gl_FragCoord.x + gl_FragCoord.y) / 7.0 + uAntPhase), 2.0);
+            rgb = vec3(d * 0.95 + 0.02);
+        }
+    }
     o = vec4(rgb, 1.0);
 }
 """
@@ -249,6 +283,20 @@ out vec4 o;
 """ + PIGMENT_LIB + STROKE_LIB + """
 void main() {
     o = applyStroke(texture(uLayerCopy, vDoc / uDocSize), vDoc);
+}
+"""
+
+    /** Selection painting: the stroke coverage as an 8-bit value (read back into the selection mask). */
+    const val SEL_BAKE_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uStroke;
+uniform vec2 uDocSize;
+uniform float uOpacity;
+out vec4 o;
+void main() {
+    float c = clamp(texture(uStroke, vDoc / uDocSize).r * uOpacity, 0.0, 1.0);
+    o = vec4(c, c, c, 1.0);
 }
 """
 
@@ -330,6 +378,8 @@ uniform float uFineScale;
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
+uniform int uUseSel;      // modes 3 / 4: only inside the selection
+uniform sampler2D uSel;
 out vec4 o;
 """ + PIGMENT_LIB + """void main() {
     float f;
@@ -376,6 +426,7 @@ out vec4 o;
             k0 *= mix(1.0, smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp), uTooth);
         }
         float k = 1.0 - pow(1.0 - k0, uDensityExp);
+        if (uUseSel == 1) k *= texture(uSel, vDocPos / uDocSize).r;
         o = paintMix(here, mixed, k);
     } else if (uOutMode == 3) {
         // smudge: drag the paint from the previous dab position (uLayer = copy of the layer)
@@ -386,7 +437,9 @@ out vec4 o;
         vec4 src = (texture(uLayer, sp / uDocSize) * 2.0
             + texture(uLayer, (sp + vec2(br, 0.0)) / uDocSize) + texture(uLayer, (sp - vec2(br, 0.0)) / uDocSize)
             + texture(uLayer, (sp + vec2(0.0, br)) / uDocSize) + texture(uLayer, (sp - vec2(0.0, br)) / uDocSize)) / 6.0;
-        o = paintMix(here, src, clamp(c * uColor.a, 0.0, 1.0));
+        float ks = clamp(c * uColor.a, 0.0, 1.0);
+        if (uUseSel == 1) ks *= texture(uSel, vDocPos / uDocSize).r;
+        o = paintMix(here, src, ks);
     } else {
         vec3 col = vColor.rgb;
         if (vColor.a > 0.0) {

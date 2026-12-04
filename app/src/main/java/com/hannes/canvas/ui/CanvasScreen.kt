@@ -64,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.HighlightAlt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -90,6 +91,8 @@ fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEdi
         EyedropperHint(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
         SizePreview(controller, Modifier.align(Alignment.Center))
         LoupeOverlay(controller)
+        SelectionDraftOverlay(controller)
+        SelectionBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         ColorDropOverlay(controller)
     }
 }
@@ -150,6 +153,7 @@ private fun TopBar(
     var colorOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var fillOpen by remember { mutableStateOf(false) }
+    var selectOpen by remember { mutableStateOf(false) }
     var colorButtonPos by remember { mutableStateOf(Offset.Zero) }
 
     Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
@@ -232,6 +236,12 @@ private fun TopBar(
                     if (tool == Tool.FILL) fillOpen = true else controller.setTool(Tool.FILL)
                 }
                 if (fillOpen) FillOptionsPopup(controller) { fillOpen = false }
+            }
+            Box {
+                BarIcon(Icons.Filled.HighlightAlt, stringResource(R.string.tool_select), selected = tool == Tool.SELECT) {
+                    if (tool == Tool.SELECT) selectOpen = true else controller.setTool(Tool.SELECT)
+                }
+                if (selectOpen) SelectionPopup(controller) { selectOpen = false }
             }
             Box {
                 BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }

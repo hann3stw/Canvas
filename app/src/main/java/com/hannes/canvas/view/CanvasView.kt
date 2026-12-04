@@ -22,6 +22,10 @@ import com.hannes.canvas.brush.InputPoint
 import com.hannes.canvas.brush.StrokeBuilder
 import com.hannes.canvas.engine.CanvasEngine
 import com.hannes.canvas.engine.EngineListener
+import com.hannes.canvas.engine.SelectOp
+import com.hannes.canvas.engine.SelectionMask
+import com.hannes.canvas.ui.SelectShape
+import androidx.compose.ui.geometry.Offset
 import com.hannes.canvas.engine.StrokeSegment
 import com.hannes.canvas.engine.StrokeStyle
 import com.hannes.canvas.input.FingerGestureDetector
@@ -87,7 +91,7 @@ class CanvasView(
 
     // --------------------------------------------------------- stylus state
 
-    private enum class StrokeMode { NONE, DRAW, PICK, FILL, IGNORE }
+    private enum class StrokeMode { NONE, DRAW, PICK, FILL, SELECT_SHAPE, SELECT_MOVE, WAND, IGNORE }
 
     private var mode = StrokeMode.NONE
     private var stylusPointerId = -1
@@ -316,6 +320,15 @@ class CanvasView(
         if (e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER) tool = Tool.ERASER
         if (mode == StrokeMode.DRAW && controller.eyedropper.value) mode = StrokeMode.PICK
         if (mode == StrokeMode.DRAW && tool == Tool.FILL) mode = StrokeMode.FILL
+        val selShape = controller.selectShape.value
+        if (mode == StrokeMode.DRAW && tool == Tool.SELECT) {
+            mode = when (selShape) {
+                SelectShape.PAINT -> StrokeMode.DRAW
+                SelectShape.WAND -> StrokeMode.WAND
+                SelectShape.MOVE -> StrokeMode.SELECT_MOVE
+                else -> StrokeMode.SELECT_SHAPE
+            }
+        }
 
         when (mode) {
             StrokeMode.PICK -> {
@@ -342,6 +355,7 @@ class CanvasView(
                     sizePx = size,
                     noiseX = rnd.nextFloat() * 4096f,
                     noiseY = rnd.nextFloat() * 4096f,
+                    select = if (tool != Tool.SELECT) 0 else if (controller.selectOp.value == SelectOp.SUBTRACT) 2 else 1,
                 )
                 strokeBuilder.begin(
                     brush, size, controller.smoothingOverride.value,
@@ -354,8 +368,118 @@ class CanvasView(
                 addSamples(e, idx, dabs)
                 send(dabs, predicted = null, begin = true, end = false)
             }
+            StrokeMode.SELECT_SHAPE, StrokeMode.SELECT_MOVE -> {
+                val d = toDoc(e.getX(idx), e.getY(idx))
+                selStartX = d[0]; selStartY = d[1]
+                selDoc.clear(); selView.clear()
+                addSelPoint(e.getX(idx), e.getY(idx))
+            }
             else -> Unit
         }
+    }
+
+    // ------------------------------------------------------------ selection
+
+    /** Lasso points (document px) and the same in view px for the outline preview. */
+    private val selDoc = ArrayList<Float>()
+    private val selView = ArrayList<Offset>()
+    private var selStartX = 0f
+    private var selStartY = 0f
+    private var selEndX = 0f
+    private var selEndY = 0f
+
+    private fun addSelPoint(vx: Float, vy: Float) {
+        val last = selView.lastOrNull()
+        if (last != null && kotlin.math.hypot(vx - last.x, vy - last.y) < 2f) return
+        val d = toDoc(vx, vy)
+        selEndX = d[0]; selEndY = d[1]
+        selDoc.add(d[0]); selDoc.add(d[1])
+        selView.add(Offset(vx, vy))
+    }
+
+    /** The selection shape so far as a closed polygon in document px. */
+    private fun selPolygon(): FloatArray = when (controller.selectShape.value) {
+        SelectShape.RECT -> SelectionMask.rect(selStartX, selStartY, selEndX, selEndY)
+        SelectShape.ELLIPSE -> SelectionMask.ellipse(selStartX, selStartY, selEndX, selEndY)
+        else -> selDoc.toFloatArray()
+    }
+
+    private fun publishDraft() {
+        if (controller.selectShape.value == SelectShape.LASSO) {
+            controller.setSelectionDraft(ArrayList(selView))
+            return
+        }
+        val p = selPolygon()
+        viewMatrix.mapPoints(p)
+        controller.setSelectionDraft(List(p.size / 2) { Offset(p[it * 2], p[it * 2 + 1]) })
+    }
+
+    private fun moveSelect(e: MotionEvent, idx: Int) {
+        for (h in 0 until e.historySize) addSelPoint(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h))
+        addSelPoint(e.getX(idx), e.getY(idx))
+        if (mode == StrokeMode.SELECT_MOVE) {
+            engine.selOffsetX = selEndX - selStartX
+            engine.selOffsetY = selEndY - selStartY
+            requestRedraw()
+        } else {
+            publishDraft()
+        }
+    }
+
+    private fun endSelect(e: MotionEvent, idx: Int, canceled: Boolean) {
+        if (idx >= 0 && !canceled) addSelPoint(e.getX(idx), e.getY(idx))
+        controller.setSelectionDraft(null)
+        val op = controller.selectOp.value
+        if (mode == StrokeMode.SELECT_MOVE) {
+            val dx = if (canceled) 0 else kotlin.math.round(selEndX - selStartX).toInt()
+            val dy = if (canceled) 0 else kotlin.math.round(selEndY - selStartY).toInt()
+            layers { moveSelection(dx, dy) }
+            return
+        }
+        if (canceled) return
+        // a tap (no real shape) with "new" removes the selection, like in other apps
+        val first = selView.firstOrNull() ?: return
+        var extent = 0f
+        for (p in selView) extent = maxOf(extent, kotlin.math.hypot(p.x - first.x, p.y - first.y))
+        if (extent < TAP_SLOP_PX) {
+            if (op == SelectOp.NEW) layers { deselect() }
+            return
+        }
+        val poly = selPolygon()
+        layers { selectPolygon(poly, op) }
+    }
+
+    private fun wandAt(vx: Float, vy: Float) {
+        val d = toDoc(vx, vy)
+        val x = d[0]; val y = d[1]
+        val tol = controller.fillTolerance
+        val expand = controller.fillExpand
+        val gap = controller.fillGap
+        val all = controller.fillAllLayers
+        val op = controller.selectOp.value
+        layers { selectWand(x, y, tol, expand, gap, all, op) }
+    }
+
+    /** Marching ants: redraw a few times a second while a selection exists. */
+    private var selectionShown = false
+    private val antsTick = object : Runnable {
+        override fun run() {
+            if (!selectionShown) return
+            if (mode != StrokeMode.DRAW) requestRedraw()
+            postDelayed(this, 140)
+        }
+    }
+
+    override fun onSelectionChanged(active: Boolean) {
+        controller.onSelectionChanged(active)
+        if (active == selectionShown) {
+            requestRedraw()
+            return
+        }
+        selectionShown = active
+        removeCallbacks(antsTick)
+        if (active) post(antsTick)
+        requestRedraw()
     }
 
     private fun moveStroke(e: MotionEvent, idx: Int) {
@@ -378,6 +502,7 @@ class CanvasView(
                 send(dabs, predicted, begin = false, end = false)
             }
             StrokeMode.PICK -> pick(e.getX(idx), e.getY(idx))
+            StrokeMode.SELECT_SHAPE, StrokeMode.SELECT_MOVE -> moveSelect(e, idx)
             else -> Unit
         }
     }
@@ -397,6 +522,8 @@ class CanvasView(
             StrokeMode.PICK -> controller.finishPick(lastPickedColor)
             // fill where the pen lifts (a tap, or after moving to the right spot)
             StrokeMode.FILL -> if (!canceled && idx >= 0) fillAtView(e.getX(idx), e.getY(idx))
+            StrokeMode.SELECT_SHAPE, StrokeMode.SELECT_MOVE -> endSelect(e, idx, canceled)
+            StrokeMode.WAND -> if (!canceled && idx >= 0) wandAt(e.getX(idx), e.getY(idx))
             else -> Unit
         }
         mode = StrokeMode.NONE
@@ -546,6 +673,8 @@ class CanvasView(
 
 
     fun release() {
+        removeCallbacks(antsTick)
+        selectionShown = false
         buttonDetector.reset()
         renderer?.release(true)
         renderer = null
@@ -556,6 +685,7 @@ class CanvasView(
         const val MIN_SCALE = 0.05f
         const val MAX_SCALE = 64f
         const val PALM_GUARD_MS = 400L
+        private const val TAP_SLOP_PX = 12f
         private const val FRONT_TOKEN = 0
     }
 }

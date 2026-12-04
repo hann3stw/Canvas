@@ -32,8 +32,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.hannes.canvas.engine.CanvasEngine
 import com.hannes.canvas.engine.LayerProps
 import com.hannes.canvas.engine.LayersState
+import com.hannes.canvas.engine.SelectOp
 
-enum class Tool { BRUSH, ERASER, SMUDGE, FILL }
+enum class Tool { BRUSH, ERASER, SMUDGE, FILL, SELECT }
+
+/** Kinds of the selection tool. */
+enum class SelectShape { LASSO, RECT, ELLIPSE, WAND, PAINT, MOVE }
 
 /** Short on-screen message describing the action that was triggered. */
 data class Feedback(
@@ -87,6 +91,7 @@ class CanvasController(
     /** The brush the given tool paints with. */
     fun brushFor(tool: Tool): Brush = when (tool) {
         Tool.BRUSH, Tool.FILL -> _brush.value
+        Tool.SELECT -> BuiltinBrushes.hardEraser
         Tool.ERASER -> _eraserBrush.value
         Tool.SMUDGE -> _smudgeBrush.value
     }
@@ -119,8 +124,9 @@ class CanvasController(
     var fillTolerance: Float = 0.2f
         set(v) { field = v.coerceIn(0f, 1f); scheduleSave() }
     var fillExpand: Int = 2
-    var fillGap: Int = 4
         set(v) { field = v.coerceIn(0, 10); scheduleSave() }
+    var fillGap: Int = 4
+        set(v) { field = v.coerceIn(0, 16); scheduleSave() }
     var fillAllLayers: Boolean = true
         set(v) { field = v; scheduleSave() }
 
@@ -132,6 +138,54 @@ class CanvasController(
         val at = _colorDrop.value ?: return
         _colorDrop.value = null
         bridge?.fillAtView(at.x, at.y)
+    }
+
+    // ------------------------------------------------------------ selection
+
+    private val _selectShape = MutableStateFlow(SelectShape.LASSO)
+    val selectShape: StateFlow<SelectShape> = _selectShape.asStateFlow()
+    fun setSelectShape(v: SelectShape) { _selectShape.value = v; scheduleSave() }
+
+    private val _selectOp = MutableStateFlow(SelectOp.NEW)
+    val selectOp: StateFlow<SelectOp> = _selectOp.asStateFlow()
+    fun setSelectOp(v: SelectOp) { _selectOp.value = v; scheduleSave() }
+
+    /** Soft edge radius (document px) for the feather action. */
+    var featherRadius: Int = 20
+        set(v) { field = v.coerceIn(1, 200); scheduleSave() }
+
+    private val _hasSelection = MutableStateFlow(false)
+    val hasSelection: StateFlow<Boolean> = _hasSelection.asStateFlow()
+    fun onSelectionChanged(active: Boolean) { _hasSelection.value = active }
+
+    /** Outline being drawn with the lasso / rectangle / ellipse (view px, closed), null if none. */
+    private val _selectionDraft = MutableStateFlow<List<androidx.compose.ui.geometry.Offset>?>(null)
+    val selectionDraft: StateFlow<List<androidx.compose.ui.geometry.Offset>?> = _selectionDraft.asStateFlow()
+    fun setSelectionDraft(points: List<androidx.compose.ui.geometry.Offset>?) { _selectionDraft.value = points }
+
+    fun selectAll() = bridge?.layers { selectAll() }
+    fun deselect() = bridge?.layers { deselect() }
+    fun invertSelection() = bridge?.layers { invertSelection() }
+    fun featherSelection() {
+        val r = featherRadius
+        bridge?.layers { featherSelection(r) }
+    }
+    fun clearSelection() {
+        bridge?.layers { clearSelectedPixels() }
+        show(R.string.feedback_selection_cleared)
+    }
+    fun fillSelection() {
+        val c = _color.value
+        bridge?.layers { fillSelection(c) }
+    }
+    fun selectionToLayer(cut: Boolean) {
+        val s = _layers.value ?: return
+        if (s.layers.size >= s.maxLayers) {
+            showImportant(R.string.error_max_layers, s.maxLayers)
+            return
+        }
+        bridge?.layers { selectionToNewLayer(cut) }
+        show(if (cut) R.string.feedback_selection_cut else R.string.feedback_selection_copied)
     }
 
     /** Last used tab of the color panel. */
@@ -215,6 +269,7 @@ class CanvasController(
     fun selectBrush(b: Brush) {
         when (_tool.value) {
             Tool.BRUSH, Tool.FILL -> _brush.value = b
+            Tool.SELECT -> return
             Tool.ERASER -> _eraserBrush.value = b
             Tool.SMUDGE -> _smudgeBrush.value = b
         }
@@ -309,6 +364,9 @@ class CanvasController(
             .putInt("fill_expand", fillExpand)
             .putInt("fill_gap", fillGap)
             .putBoolean("fill_all_layers", fillAllLayers)
+            .putString("select_shape", _selectShape.value.name)
+            .putString("select_op", _selectOp.value.name)
+            .putInt("feather_radius", featherRadius)
             .apply()
     }
 
@@ -329,6 +387,10 @@ class CanvasController(
         fillExpand = prefs.getInt("fill_expand", 2)
         fillGap = prefs.getInt("fill_gap", 4)
         fillAllLayers = prefs.getBoolean("fill_all_layers", true)
+        _selectShape.value = runCatching { SelectShape.valueOf(prefs.getString("select_shape", "LASSO")!!) }
+            .getOrDefault(SelectShape.LASSO)
+        _selectOp.value = runCatching { SelectOp.valueOf(prefs.getString("select_op", "NEW")!!) }.getOrDefault(SelectOp.NEW)
+        featherRadius = prefs.getInt("feather_radius", 20)
         loadSliders()
     }
 
