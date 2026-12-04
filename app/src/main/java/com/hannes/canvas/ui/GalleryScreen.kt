@@ -144,6 +144,8 @@ fun GalleryScreen(
     }
     fun dropTarget(): String? = cardBounds.entries.firstOrNull { (k, r) -> k != dragId && r.contains(dragPos) }?.key
 
+    // light text on the dark gallery
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides CanvasColors.Icon) {
     Box(Modifier.fillMaxSize().background(Color(0xFF121214))) {
         Column(Modifier.fillMaxSize()) {
             GalleryTopBar(
@@ -258,6 +260,7 @@ fun GalleryScreen(
         }
         FeedbackPill(controller, Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
     }
+    }
 
     when (val d = dialog) {
         null -> Unit
@@ -322,7 +325,7 @@ private fun GalleryTopBar(
     onDeleteSelected: () -> Unit,
 ) {
     var sortOpen by remember { mutableStateOf(false) }
-    Surface(color = CanvasColors.Bar, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+    Surface(color = CanvasColors.Bar, contentColor = CanvasColors.Icon, modifier = Modifier.fillMaxWidth().height(56.dp)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (selection != null) {
                 IconButton(onClick = onCancelSelect) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }

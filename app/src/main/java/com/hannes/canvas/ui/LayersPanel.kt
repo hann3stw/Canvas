@@ -117,7 +117,10 @@ fun LayersPopup(controller: CanvasController, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(vertical = 4.dp),
             )
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            s.layers.firstOrNull { it.id == s.currentId }?.let { LayerOptions(controller, s, it) }
+            // the options scroll when the panel is taller than the screen
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                s.layers.firstOrNull { it.id == s.currentId }?.let { LayerOptions(controller, s, it) }
+            }
         }
     }
 }

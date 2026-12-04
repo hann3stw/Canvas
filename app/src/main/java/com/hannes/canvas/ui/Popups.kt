@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +37,10 @@ import com.hannes.canvas.ui.theme.CanvasColors
 
 @Composable
 internal fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    val dy = with(LocalDensity.current) { 52.dp.roundToPx() }
+    val density = LocalDensity.current
+    val dy = with(density) { 52.dp.roundToPx() }
+    // stay above the bottom of the screen (the content scrolls inside)
+    val maxH = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() } - 52.dp - 12.dp
     Popup(
         alignment = Alignment.TopEnd,
         offset = IntOffset(0, dy),
@@ -50,6 +54,7 @@ internal fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) 
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, CanvasColors.PanelBorder),
             shadowElevation = 8.dp,
+            modifier = Modifier.heightIn(max = maxH.coerceAtLeast(200.dp)),
         ) { content() }
     }
 }
