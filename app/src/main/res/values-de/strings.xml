@@ -282,4 +282,11 @@
     <string name="layer_drag_hint">Antippen zum Auswählen · lange drücken und ziehen zum Verschieben</string>
     <string name="error_max_layers">Maximal %1$d Ebenen möglich</string>
     <string name="feedback_layer_selected">%1$s</string>
+    <string name="color_tab_classic">Klassisch</string>
+    <string name="color_tab_values">Werte</string>
+    <string name="color_tab_palettes">Paletten</string>
+    <string name="color_hex">Hex</string>
+    <string name="color_my_colors">Meine Farben</string>
+    <string name="color_add">Aktuelle Farbe speichern</string>
+    <string name="color_my_colors_hint">+ speichert die aktuelle Farbe · Farbe lange drücken zum Entfernen</string>
 </resources>

@@ -231,6 +231,25 @@ class CanvasController(
         scheduleSave()
     }
 
+    /** Colors the user saved in the color panel ("My colors"). */
+    private val _customColors = MutableStateFlow<List<Int>>(emptyList())
+    val customColors: StateFlow<List<Int>> = _customColors.asStateFlow()
+
+    fun addCustomColor(c: Int) {
+        if (c in _customColors.value) return
+        _customColors.value = (_customColors.value + c).takeLast(60)
+        scheduleSave()
+    }
+
+    fun removeCustomColor(c: Int) {
+        _customColors.value = _customColors.value - c
+        scheduleSave()
+    }
+
+    /** Last used tab of the color panel. */
+    var colorTab: Int = 0
+        set(v) { field = v; scheduleSave() }
+
     private fun rememberColor(c: Int) {
         _recentColors.value = (listOf(c) + _recentColors.value.filter { it != c }).take(12)
         scheduleSave()
@@ -263,6 +282,8 @@ class CanvasController(
             .putInt("color", _color.value)
             .putInt("previous_color", previousColor)
             .putString("recent", _recentColors.value.joinToString(","))
+            .putString("custom_colors", _customColors.value.joinToString(","))
+            .putInt("color_tab", colorTab)
             .apply()
     }
 
@@ -277,6 +298,8 @@ class CanvasController(
         if (prefs.contains("color")) _color.value = prefs.getInt("color", _color.value)
         previousColor = prefs.getInt("previous_color", previousColor)
         _recentColors.value = prefs.getString("recent", "")!!.split(',').mapNotNull { it.toIntOrNull() }
+        _customColors.value = prefs.getString("custom_colors", "")!!.split(',').mapNotNull { it.toIntOrNull() }
+        colorTab = prefs.getInt("color_tab", 0)
         loadSliders()
     }
 

@@ -287,4 +287,11 @@
     <string name="layer_drag_hint">Tap to select · long-press and drag to reorder</string>
     <string name="error_max_layers">Maximum of %1$d layers reached</string>
     <string name="feedback_layer_selected">%1$s</string>
+    <string name="color_tab_classic">Classic</string>
+    <string name="color_tab_values">Values</string>
+    <string name="color_tab_palettes">Palettes</string>
+    <string name="color_hex">Hex</string>
+    <string name="color_my_colors">My colors</string>
+    <string name="color_add">Save current color</string>
+    <string name="color_my_colors_hint">+ saves the current color · long-press a color to remove it</string>
 </resources>
