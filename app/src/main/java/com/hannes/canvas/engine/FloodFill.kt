@@ -33,9 +33,14 @@ object FloodFill {
         val tol = tolerance.coerceIn(0, 255)
         val n = w * h
         val barrier = ByteArray(n)
+        // wand on an empty spot: everything with paint in it, however faint, is the other side,
+        // so "tap the empty area + invert" really gets the whole stroke incl. its soft edge
+        val emptySeed = !rimIntoBarrier && a0 == 0
         for (i in 0 until n) {
             val o = i * 4
-            if (kotlin.math.abs((px[o].toInt() and 0xFF) - r0) > tol ||
+            if (emptySeed && (px[o + 3].toInt() and 0xFF) > 2) {
+                barrier[i] = 1
+            } else if (kotlin.math.abs((px[o].toInt() and 0xFF) - r0) > tol ||
                 kotlin.math.abs((px[o + 1].toInt() and 0xFF) - g0) > tol ||
                 kotlin.math.abs((px[o + 2].toInt() and 0xFF) - b0) > tol ||
                 kotlin.math.abs((px[o + 3].toInt() and 0xFF) - a0) > tol

@@ -126,4 +126,17 @@ class FloodFillTest {
         val sel2 = (0 until 7).filter { x -> x - o.rect.left in 0 until o.rect.width && o.mask[x - o.rect.left] != 0.toByte() }
         assertEquals(listOf(0, 1), sel2)
     }
+
+    @Test
+    fun wandOnEmptyAreaLeavesEvenFaintPaintOut() {
+        val px = ByteArray(6 * 4)
+        px[2 * 4 + 3] = 30   // faint edge, within a high tolerance
+        px[3 * 4 + 3] = -1   // the stroke
+        val r = FloodFill.run(px, 6, 1, 0, 0, tolerance = 80, expand = 0, gap = 0, rimIntoBarrier = false)!!
+        val sel = (0 until 6).filter { x -> x - r.rect.left in 0 until r.rect.width && r.mask[x - r.rect.left] != 0.toByte() }
+        assertEquals(listOf(0, 1), sel)
+        // the fill tool keeps its tolerance there
+        val f = FloodFill.run(px, 6, 1, 0, 0, tolerance = 80, expand = 0, gap = 0)!!
+        assertEquals(3, f.mask.count { it == FloodFill.CORE })
+    }
 }
