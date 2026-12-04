@@ -23,6 +23,35 @@ class Layer(
     var clipping = false
 }
 
+/** The user-editable properties of a layer (undo snapshots, UI state). */
+data class LayerProps(
+    val name: String,
+    val opacity: Float = 1f,
+    val visible: Boolean = true,
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    val alphaLock: Boolean = false,
+    val clipping: Boolean = false,
+)
+
+fun Layer.props() = LayerProps(name, opacity, visible, blendMode, alphaLock, clipping)
+
+fun Layer.setProps(p: LayerProps) {
+    name = p.name; opacity = p.opacity; visible = p.visible
+    blendMode = p.blendMode; alphaLock = p.alphaLock; clipping = p.clipping
+}
+
+/** Layer list as the UI sees it. */
+data class LayerInfo(val id: Long, val props: LayerProps)
+
+data class LayersState(
+    /** Bottom -> top. */
+    val layers: List<LayerInfo>,
+    val currentId: Long,
+    val backgroundVisible: Boolean,
+    val backgroundColor: Int,
+    val maxLayers: Int,
+)
+
 /** Document state. Owned by the GL thread. */
 class Document(val width: Int, val height: Int) {
     val layers = ArrayList<Layer>() // bottom -> top

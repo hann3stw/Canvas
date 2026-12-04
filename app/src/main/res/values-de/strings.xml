@@ -262,4 +262,24 @@
     <string name="pen_test_hint">Hier mit dem Stift zeichnen oder darüber schweben</string>
     <string name="pen_test_values">Druck %1$d %%   ·   Neigung %2$d° (max %3$d°)   ·   Richtung %4$d°</string>
     <string name="pen_test_desc">Neigung ist der Winkel aus der Senkrechten. Bleistift, Buntstift, Kreide und Kohle zeichnen ab etwa 50° mit der Seite der Mine. Bleibt die Neigung immer 0°, meldet das Gerät sie nicht.</string>
+    <string name="layer_name_prefix">Ebene</string>
+    <string name="layer_add">Ebene hinzufügen</string>
+    <string name="layer_count">%1$d / %2$d</string>
+    <string name="layer_background">Hintergrundfarbe</string>
+    <string name="layer_bg_current">Pinselfarbe übernehmen</string>
+    <string name="layer_bg_white">Weiß</string>
+    <string name="layer_name">Name</string>
+    <string name="layer_opacity">Deckkraft %1$d %%</string>
+    <string name="layer_blend">Füllmethode</string>
+    <string name="layer_alpha_lock">Alpha sperren</string>
+    <string name="layer_alpha_lock_desc">Nur dort malen, wo auf der Ebene schon Farbe ist</string>
+    <string name="layer_clipping">Schnittmaske</string>
+    <string name="layer_clipping_desc">Nur sichtbar, wo die Ebene darunter Farbe hat</string>
+    <string name="layer_duplicate">Duplizieren</string>
+    <string name="layer_merge_down">Zusammenführen</string>
+    <string name="layer_clear">Leeren</string>
+    <string name="layer_delete">Löschen</string>
+    <string name="layer_drag_hint">Antippen zum Auswählen · lange drücken und ziehen zum Verschieben</string>
+    <string name="error_max_layers">Maximal %1$d Ebenen möglich</string>
+    <string name="feedback_layer_selected">%1$s</string>
 </resources>

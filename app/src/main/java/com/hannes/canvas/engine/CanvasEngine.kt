@@ -67,6 +67,8 @@ interface EngineListener {
     fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean)
     fun onColorPicked(color: Int)
     fun onDocumentReady(width: Int, height: Int)
+    fun onLayersChanged(state: LayersState)
+    fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap)
 }
 
 /**
@@ -236,10 +238,11 @@ class CanvasEngine(
         Matrix.orthoM(docProj, 0, 0f, docWidth.toFloat(), 0f, docHeight.toFloat(), -1f, 1f)
 
         val doc = Document(docWidth, docHeight)
-        doc.layers.add(Layer(doc.newLayerId(), "Layer 1", RenderTarget(docWidth, docHeight)))
+        doc.layers.add(Layer(doc.newLayerId(), "$layerNamePrefix 1", RenderTarget(docWidth, docHeight)))
         doc.currentIndex = 0
         document = doc
         compositeRegion(IRect(0, 0, docWidth, docHeight))
+        publishLayers()
         main.post { listener.onDocumentReady(docWidth, docHeight) }
     }
 
@@ -613,6 +616,7 @@ class CanvasEngine(
         clearStrokeRegion(r)
         compositeRegion(r)
         notifyHistory()
+        refreshThumbnail(layer)
     }
 
     private fun discardStroke() {
@@ -729,6 +733,7 @@ class CanvasEngine(
             notifyHistory()
         }
         compositeRegion(r)
+        if (!cancel) refreshThumbnail(layer)
     }
 
     private fun clearStrokeRegion(r: IRect) {
@@ -773,9 +778,16 @@ class CanvasEngine(
         val style = strokeStyle
         GLES30.glUseProgram(progComposite)
         GLES30.glUniform2f(loc(progComposite, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+        var base: Layer? = null
         for ((index, layer) in doc.layers.withIndex()) {
+            // clipping mask: clipped to the alpha of the nearest normal layer below
+            val clipBase = if (layer.clipping) base else null
+            if (!layer.clipping) base = layer
             if (!layer.visible) continue
+            if (clipBase != null && !clipBase.visible) continue
             dst.bind()
+            bindTex(8, clipBase?.target?.texture ?: 0, progComposite, "uClipBase")
+            GLES30.glUniform1i(loc(progComposite, "uClip"), if (clipBase != null) 1 else 0)
             bindTex(0, src.texture, progComposite, "uDst")
             bindTex(1, layer.target.texture, progComposite, "uLayer")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
@@ -798,7 +810,7 @@ class CanvasEngine(
             )
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        unbindTextures(8)
+        unbindTextures(9)
     }
 
     /**
@@ -854,6 +866,7 @@ class CanvasEngine(
         e.undo(this)
         compositeRegion(e.dirty ?: IRect(0, 0, docWidth, docHeight))
         notifyHistory()
+        afterHistoryStep(e)
         return true
     }
 
@@ -863,6 +876,7 @@ class CanvasEngine(
         e.redo(this)
         compositeRegion(e.dirty ?: IRect(0, 0, docWidth, docHeight))
         notifyHistory()
+        afterHistoryStep(e)
         return true
     }
 
@@ -876,6 +890,7 @@ class CanvasEngine(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         compositeAll()
         notifyHistory()
+        refreshThumbnail(layer)
     }
 
     /** Reads the composite color at a document position (eyedropper). */
@@ -896,6 +911,248 @@ class CanvasEngine(
             Color.rgb((r * 255 / a).coerceAtMost(255), (g * 255 / a).coerceAtMost(255), (b * 255 / a).coerceAtMost(255))
         }
         main.post { listener.onColorPicked(color) }
+    }
+
+    // ------------------------------------------------------------ layers
+
+    /** Name prefix for new layers ("Layer" / "Ebene"), set by the view from resources. */
+    @Volatile var layerNamePrefix = "Layer"
+
+    /** Layers that fit into memory (each one is a full-size RGBA texture). */
+    val maxLayers: Int = (1_000_000_000L / (docWidth.toLong() * docHeight * 4)).toInt().coerceIn(4, 50)
+
+    private val fullRect get() = IRect(0, 0, docWidth, docHeight)
+
+    private fun nextLayerName(doc: Document): String {
+        val used = doc.layers.mapNotNull { it.name.removePrefix("$layerNamePrefix ").toIntOrNull() }
+        return "$layerNamePrefix ${(used.maxOrNull() ?: 0) + 1}"
+    }
+
+    private fun afterLayerChange() {
+        compositeAll()
+        publishLayers()
+        notifyHistory()
+    }
+
+    private fun afterHistoryStep(e: UndoEntry) {
+        if (e !is PixelPatch) publishLayers()
+        document?.layers?.forEach { refreshThumbnail(it) }
+    }
+
+    fun publishLayers() {
+        val doc = document ?: return
+        val state = LayersState(
+            layers = doc.layers.map { LayerInfo(it.id, it.props()) },
+            currentId = doc.current?.id ?: 0L,
+            backgroundVisible = doc.backgroundVisible,
+            backgroundColor = doc.backgroundColor,
+            maxLayers = maxLayers,
+        )
+        main.post { listener.onLayersChanged(state) }
+    }
+
+    /** New empty layer above the current one; it becomes the current layer. */
+    fun addLayer() {
+        val doc = document ?: return
+        if (strokeActive || doc.layers.size >= maxLayers) return
+        val index = doc.currentIndex + 1
+        val layer = Layer(doc.newLayerId(), nextLayerName(doc), RenderTarget(docWidth, docHeight))
+        doc.layers.add(index, layer)
+        doc.currentIndex = index
+        undo.push(LayerPresence(layer.id, index, null, presentAfter = true))
+        afterLayerChange()
+        refreshThumbnail(layer)
+    }
+
+    fun duplicateLayer(id: Long) {
+        val doc = document ?: return
+        if (strokeActive || doc.layers.size >= maxLayers) return
+        val src = doc.layerById(id) ?: return
+        val index = doc.layers.indexOf(src) + 1
+        val layer = Layer(doc.newLayerId(), src.name, RenderTarget(docWidth, docHeight))
+        layer.setProps(src.props())
+        blit(src.target, layer.target, fullRect)
+        doc.layers.add(index, layer)
+        doc.currentIndex = index
+        undo.push(LayerPresence(layer.id, index, null, presentAfter = true))
+        afterLayerChange()
+        refreshThumbnail(layer)
+    }
+
+    fun deleteLayer(id: Long) {
+        val doc = document ?: return
+        if (strokeActive || doc.layers.size <= 1) return
+        val index = doc.layers.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val snap = takeLayer(id) ?: return
+        undo.push(LayerPresence(id, index, snap, presentAfter = false))
+        afterLayerChange()
+    }
+
+    fun selectLayer(id: Long) {
+        val doc = document ?: return
+        if (strokeActive) return
+        val index = doc.layers.indexOfFirst { it.id == id }
+        if (index < 0 || index == doc.currentIndex) return
+        doc.currentIndex = index
+        publishLayers()
+    }
+
+    /** Moves a layer to [to] (bottom = 0). */
+    fun moveLayer(id: Long, to: Int) {
+        val doc = document ?: return
+        if (strokeActive) return
+        val from = doc.layers.indexOfFirst { it.id == id }
+        val target = to.coerceIn(0, doc.layers.size - 1)
+        if (from < 0 || from == target) return
+        moveLayerTo(id, target)
+        undo.push(LayerMove(id, from, target))
+        afterLayerChange()
+    }
+
+    /** Property edits; live edits (slider drags) are recorded as one undo step on [commit]. */
+    private val liveProps = HashMap<Long, LayerProps>()
+
+    fun setLayerProps(id: Long, props: LayerProps, commit: Boolean = true) {
+        val layer = document?.layerById(id) ?: return
+        val before = liveProps.getOrPut(id) { layer.props() }
+        layer.setProps(props)
+        if (commit) {
+            liveProps.remove(id)
+            if (before != props) undo.push(LayerPropsChange(id, before, props))
+            notifyHistory()
+        }
+        compositeAll()
+        publishLayers()
+    }
+
+    /** Paints the layer onto the one below (with its opacity and blend mode) and removes it. */
+    fun mergeDown(id: Long) {
+        val doc = document ?: return
+        if (strokeActive) return
+        val index = doc.layers.indexOfFirst { it.id == id }
+        if (index <= 0) return
+        val upper = doc.layers[index]
+        val lower = doc.layers[index - 1]
+        val full = fullRect
+        val before = PatchData.of(readRegion(lower.target, full))
+        var clipBase: Layer? = null
+        if (upper.clipping) {
+            for (i in index - 1 downTo 0) if (!doc.layers[i].clipping) { clipBase = doc.layers[i]; break }
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        compB.bind()
+        GLES30.glUseProgram(progComposite)
+        GLES30.glUniform2f(loc(progComposite, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+        bindTex(0, lower.target.texture, progComposite, "uDst")
+        bindTex(1, upper.target.texture, progComposite, "uLayer")
+        bindTex(8, clipBase?.target?.texture ?: 0, progComposite, "uClipBase")
+        GLES30.glUniform1i(loc(progComposite, "uClip"), if (clipBase != null) 1 else 0)
+        GLES30.glUniform1f(loc(progComposite, "uOpacity"), upper.opacity)
+        GLES30.glUniform1i(loc(progComposite, "uMode"), upper.blendMode.glId)
+        GLES30.glUniform1i(loc(progComposite, "uStrokeMode"), 0)
+        drawRect(progComposite, docProj, 0f, 0f, docWidth.toFloat(), docHeight.toFloat())
+        unbindTextures(9)
+        blit(compB, lower.target, full)
+        val snap = takeLayer(upper.id) ?: return
+        doc.currentIndex = doc.layers.indexOf(lower)
+        undo.push(
+            CompoundEntry(
+                listOf(PixelPatch(lower.id, full, before), LayerPresence(upper.id, index, snap, presentAfter = false))
+            )
+        )
+        afterLayerChange()
+        refreshThumbnail(lower)
+    }
+
+    fun setBackground(visible: Boolean, color: Int) {
+        val doc = document ?: return
+        doc.backgroundVisible = visible
+        doc.backgroundColor = color or 0xFF000000.toInt()
+        compositeAll()
+        publishLayers()
+    }
+
+    /** Removes a layer and returns its contents (undo). The selection moves to the layer below. */
+    internal fun takeLayer(id: Long): LayerSnapshot? {
+        val doc = document ?: return null
+        val index = doc.layers.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val currentId = doc.current?.id
+        val layer = doc.layers[index]
+        val snap = LayerSnapshot(id, layer.props(), PatchData.of(readRegion(layer.target, fullRect)))
+        layer.target.release()
+        doc.layers.removeAt(index)
+        doc.currentIndex = if (currentId == id) (index - 1).coerceAtLeast(0)
+        else doc.layers.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        return snap
+    }
+
+    /** Puts a removed layer back at [index]; it becomes the current layer. */
+    internal fun putLayer(s: LayerSnapshot, index: Int) {
+        val doc = document ?: return
+        val layer = Layer(s.id, s.props.name, RenderTarget(docWidth, docHeight))
+        layer.setProps(s.props)
+        writeRegion(layer.target, fullRect, s.pixels.get(docWidth * docHeight * 4))
+        val i = index.coerceIn(0, doc.layers.size)
+        doc.layers.add(i, layer)
+        doc.currentIndex = i
+    }
+
+    internal fun moveLayerTo(id: Long, to: Int) {
+        val doc = document ?: return
+        val from = doc.layers.indexOfFirst { it.id == id }
+        if (from < 0) return
+        val currentId = doc.current?.id
+        val layer = doc.layers.removeAt(from)
+        doc.layers.add(to.coerceIn(0, doc.layers.size), layer)
+        doc.currentIndex = doc.layers.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+    }
+
+    private fun blit(src: RenderTarget, dst: RenderTarget, r: IRect) {
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, src.fbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, dst.fbo)
+        GLES30.glBlitFramebuffer(
+            r.left, r.top, r.right, r.bottom, r.left, r.top, r.right, r.bottom,
+            GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST
+        )
+    }
+
+    // ------------------------------------------------------- thumbnails
+
+    /** Thumbnails are only rendered while the layers panel is open (readPixels stalls the GPU). */
+    private var thumbnailsWanted = false
+    private var thumbMid: RenderTarget? = null
+    private var thumbSmall: RenderTarget? = null
+
+    fun setThumbnailsWanted(on: Boolean) {
+        thumbnailsWanted = on
+        if (on) document?.layers?.forEach { refreshThumbnail(it) }
+    }
+
+    private fun refreshThumbnail(layer: Layer) {
+        if (!thumbnailsWanted) return
+        val tw = THUMB_SIZE
+        val th = (THUMB_SIZE * docHeight / docWidth).coerceAtLeast(1)
+        val mid = thumbMid ?: RenderTarget(tw * 4, th * 4).also { thumbMid = it }
+        val small = thumbSmall ?: RenderTarget(tw, th).also { thumbSmall = it }
+        // two linear steps keep the downscale from aliasing too much
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, layer.target.fbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, mid.fbo)
+        GLES30.glBlitFramebuffer(0, 0, docWidth, docHeight, 0, 0, mid.width, mid.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, mid.fbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, small.fbo)
+        GLES30.glBlitFramebuffer(0, 0, mid.width, mid.height, 0, 0, tw, th, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        val buf = ByteBuffer.allocateDirect(tw * th * 4).order(ByteOrder.nativeOrder())
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.fbo)
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, tw, th, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        buf.position(0)
+        val bmp = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(buf)
+        val id = layer.id
+        main.post { listener.onLayerThumbnail(id, bmp) }
     }
 
     fun readRegion(target: RenderTarget, r: IRect): ByteArray {
@@ -997,6 +1254,7 @@ class CanvasEngine(
 
     companion object {
         private const val TAG = "CanvasEngine"
+        private const val THUMB_SIZE = 160
         private const val MODE_COVERAGE = 0
         private const val MODE_COLOR = 1
         private const val MODE_DAB_COLOR = 2

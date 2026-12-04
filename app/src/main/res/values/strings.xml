@@ -267,4 +267,24 @@
     <string name="pen_test_hint">Draw or hover here with the pen</string>
     <string name="pen_test_values">Pressure %1$d %%   ·   Tilt %2$d° (max %3$d°)   ·   Direction %4$d°</string>
     <string name="pen_test_desc">Tilt is the angle from upright. Pencil, colored pencil, chalk and charcoal draw with the side of the lead from about 50°. If tilt always stays 0°, the device does not report it.</string>
+    <string name="layer_name_prefix">Layer</string>
+    <string name="layer_add">Add layer</string>
+    <string name="layer_count">%1$d / %2$d</string>
+    <string name="layer_background">Background color</string>
+    <string name="layer_bg_current">Use brush color</string>
+    <string name="layer_bg_white">White</string>
+    <string name="layer_name">Name</string>
+    <string name="layer_opacity">Opacity %1$d %%</string>
+    <string name="layer_blend">Blend mode</string>
+    <string name="layer_alpha_lock">Alpha lock</string>
+    <string name="layer_alpha_lock_desc">Paint only where the layer already has paint</string>
+    <string name="layer_clipping">Clipping mask</string>
+    <string name="layer_clipping_desc">Only visible where the layer below has paint</string>
+    <string name="layer_duplicate">Duplicate</string>
+    <string name="layer_merge_down">Merge down</string>
+    <string name="layer_clear">Clear</string>
+    <string name="layer_delete">Delete</string>
+    <string name="layer_drag_hint">Tap to select · long-press and drag to reorder</string>
+    <string name="error_max_layers">Maximum of %1$d layers reached</string>
+    <string name="feedback_layer_selected">%1$s</string>
 </resources>

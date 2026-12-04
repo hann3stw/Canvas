@@ -26,6 +26,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.sqrt
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.hannes.canvas.engine.CanvasEngine
+import com.hannes.canvas.engine.LayerProps
+import com.hannes.canvas.engine.LayersState
 
 enum class Tool { BRUSH, ERASER, SMUDGE }
 
@@ -47,6 +53,8 @@ interface CanvasBridge {
     fun redo()
     fun clearLayer()
     fun fitToScreen()
+    /** Runs a layer operation on the GL thread and redraws. */
+    fun layers(op: CanvasEngine.() -> Unit)
 }
 
 /**
@@ -295,6 +303,70 @@ class CanvasController(
         show(R.string.feedback_brush_reset)
     }
 
+    // ------------------------------------------------------------ layers
+
+    private val _layers = MutableStateFlow<LayersState?>(null)
+    val layers: StateFlow<LayersState?> = _layers.asStateFlow()
+    private val _thumbnails = MutableStateFlow<Map<Long, ImageBitmap>>(emptyMap())
+    val thumbnails: StateFlow<Map<Long, ImageBitmap>> = _thumbnails.asStateFlow()
+
+    fun onLayersChanged(s: LayersState) {
+        _layers.value = s
+        val ids = s.layers.map { it.id }.toSet()
+        if (_thumbnails.value.keys.any { it !in ids }) _thumbnails.value = _thumbnails.value.filterKeys { it in ids }
+    }
+
+    fun onLayerThumbnail(id: Long, bmp: Bitmap) {
+        _thumbnails.value = _thumbnails.value + (id to bmp.asImageBitmap())
+    }
+
+    fun setLayersPanelOpen(open: Boolean) = bridge?.layers { setThumbnailsWanted(open) }
+
+    fun addLayer() {
+        val s = _layers.value ?: return
+        if (s.layers.size >= s.maxLayers) {
+            showImportant(R.string.error_max_layers, s.maxLayers)
+            return
+        }
+        bridge?.layers { addLayer() }
+    }
+
+    fun selectLayer(id: Long) = bridge?.layers { selectLayer(id) }
+    fun duplicateLayer(id: Long) {
+        val s = _layers.value ?: return
+        if (s.layers.size >= s.maxLayers) {
+            showImportant(R.string.error_max_layers, s.maxLayers)
+            return
+        }
+        bridge?.layers { duplicateLayer(id) }
+    }
+    fun deleteLayer(id: Long) = bridge?.layers { deleteLayer(id) }
+    fun mergeDown(id: Long) = bridge?.layers { mergeDown(id) }
+    fun moveLayer(id: Long, to: Int) = bridge?.layers { moveLayer(id, to) }
+    fun setLayerProps(id: Long, p: LayerProps, commit: Boolean = true) = bridge?.layers { setLayerProps(id, p, commit) }
+    fun setBackground(visible: Boolean, color: Int) = bridge?.layers { setBackground(visible, color) }
+
+    fun clearLayer(id: Long) {
+        bridge?.layers {
+            selectLayer(id)
+            clearCurrentLayer()
+        }
+        show(R.string.feedback_layer_cleared)
+    }
+
+    /** S Pen action: the next layer up (wraps around to the bottom). */
+    private fun nextLayer() {
+        val s = _layers.value ?: return
+        if (s.layers.size < 2) {
+            show(R.string.feedback_layer, arg = s.layers.firstOrNull()?.props?.name ?: "1")
+            return
+        }
+        val i = s.layers.indexOfFirst { it.id == s.currentId }
+        val next = s.layers[(i + 1) % s.layers.size]
+        selectLayer(next.id)
+        show(R.string.feedback_layer_selected, arg = next.props.name)
+    }
+
     fun onHistoryChanged(u: Boolean, r: Boolean) {
         _canUndo.value = u
         _canRedo.value = r
@@ -433,7 +505,7 @@ class CanvasController(
             PenAction.REDO -> redo()
             PenAction.EYEDROPPER -> startEyedropper()
             PenAction.SWAP_COLOR -> swapColor()
-            PenAction.NEXT_LAYER -> show(R.string.feedback_layer, arg = "1")
+            PenAction.NEXT_LAYER -> nextLayer()
             PenAction.NONE -> Unit
         }
     }

@@ -86,6 +86,54 @@ class PixelPatch(
     override fun redo(engine: CanvasEngine) = swap(engine)
 }
 
+/** Pixels and properties of a layer that was taken out of the document. */
+class LayerSnapshot(val id: Long, val props: LayerProps, val pixels: PatchData)
+
+/**
+ * A layer that exists after the operation ([presentAfter], add / duplicate) or not (delete).
+ * The removed layer is kept as compressed pixels.
+ */
+class LayerPresence(
+    private val id: Long,
+    private val index: Int,
+    private var snapshot: LayerSnapshot?,
+    private val presentAfter: Boolean,
+) : UndoEntry {
+    override val sizeBytes: Long get() = (snapshot?.pixels?.size ?: 0L) + 64
+    override val dirty: IRect? get() = null
+
+    private fun remove(engine: CanvasEngine) { snapshot = engine.takeLayer(id) }
+    private fun insert(engine: CanvasEngine) {
+        snapshot?.let { engine.putLayer(it, index) }
+        snapshot = null
+    }
+
+    override fun undo(engine: CanvasEngine) = if (presentAfter) remove(engine) else insert(engine)
+    override fun redo(engine: CanvasEngine) = if (presentAfter) insert(engine) else remove(engine)
+}
+
+class LayerMove(private val id: Long, private val from: Int, private val to: Int) : UndoEntry {
+    override val sizeBytes: Long get() = 32
+    override val dirty: IRect? get() = null
+    override fun undo(engine: CanvasEngine) = engine.moveLayerTo(id, from)
+    override fun redo(engine: CanvasEngine) = engine.moveLayerTo(id, to)
+}
+
+class LayerPropsChange(private val id: Long, private val before: LayerProps, private val after: LayerProps) : UndoEntry {
+    override val sizeBytes: Long get() = 128
+    override val dirty: IRect? get() = null
+    override fun undo(engine: CanvasEngine) { engine.document?.layerById(id)?.setProps(before) }
+    override fun redo(engine: CanvasEngine) { engine.document?.layerById(id)?.setProps(after) }
+}
+
+/** Several entries that are undone / redone together (in reverse order on undo). */
+class CompoundEntry(private val entries: List<UndoEntry>) : UndoEntry {
+    override val sizeBytes: Long get() = entries.sumOf { it.sizeBytes }
+    override val dirty: IRect? get() = null
+    override fun undo(engine: CanvasEngine) { for (e in entries.asReversed()) e.undo(engine) }
+    override fun redo(engine: CanvasEngine) { for (e in entries) e.redo(engine) }
+}
+
 class UndoManager(
     private val maxBytes: Long = 400L * 1024 * 1024,
     private val maxEntries: Int = 1000,

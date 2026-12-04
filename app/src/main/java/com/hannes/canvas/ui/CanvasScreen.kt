@@ -124,6 +124,7 @@ private fun TopBar(
     }
     val onImport = { importPicker.launch(arrayOf("*/*")) }
     var colorOpen by remember { mutableStateOf(false) }
+    var layersOpen by remember { mutableStateOf(false) }
 
     Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
         Row(
@@ -200,7 +201,10 @@ private fun TopBar(
                 }
                 if (brushOpen && tool == Tool.ERASER) BrushLibraryPopup(controller, onEditBrush, onImport) { brushOpen = false }
             }
-            BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), enabled = false) {}
+            Box {
+                BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
+                if (layersOpen) LayersPopup(controller) { layersOpen = false }
+            }
             Box(Modifier.padding(start = 6.dp, end = 6.dp)) {
                 Box(
                     Modifier

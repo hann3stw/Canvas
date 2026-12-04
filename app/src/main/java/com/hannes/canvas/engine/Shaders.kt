@@ -169,6 +169,8 @@ uniform sampler2D uDst;
 uniform sampler2D uLayer;
 uniform float uOpacity;
 uniform int uMode;
+uniform int uClip;           // clipping mask: multiply by the base layer's alpha
+uniform sampler2D uClipBase;
 out vec4 o;
 """ + PIGMENT_LIB + STROKE_LIB + """
 float overlayCh(float s, float d) {
@@ -188,6 +190,7 @@ void main() {
     vec4 d = texture(uDst, uv);
     vec4 s = texture(uLayer, uv);
     if (uStrokeMode != 0) s = applyStroke(s, vDoc);
+    if (uClip == 1) s *= texture(uClipBase, uv).a;
     s *= uOpacity;
     if (uMode == 0) {
         o = s + d * (1.0 - s.a);

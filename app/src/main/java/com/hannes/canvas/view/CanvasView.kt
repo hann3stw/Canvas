@@ -67,7 +67,9 @@ class CanvasView(
         },
     ).also { it.start("CanvasGL") }
 
-    private val engine = CanvasEngine(docWidth, docHeight, this)
+    private val engine = CanvasEngine(docWidth, docHeight, this).also {
+        it.layerNamePrefix = context.getString(R.string.layer_name_prefix)
+    }
     private var renderer: GLFrontBufferedRenderer<Int>? =
         GLFrontBufferedRenderer(this, engine, glRenderer)
 
@@ -483,6 +485,19 @@ class CanvasView(
         controller.onHistoryChanged(canUndo, canRedo)
 
     override fun onDocumentReady(width: Int, height: Int) = requestRedraw()
+
+    override fun onLayersChanged(state: com.hannes.canvas.engine.LayersState) = controller.onLayersChanged(state)
+
+    override fun onLayerThumbnail(id: Long, bitmap: android.graphics.Bitmap) = controller.onLayerThumbnail(id, bitmap)
+
+    override fun layers(op: CanvasEngine.() -> Unit) {
+        renderer?.execute {
+            engine.runGl {
+                op()
+                renderer?.renderMultiBufferedLayer(emptyList())
+            }
+        }
+    }
 
     // ------------------------------------------------------------ bridge
 
