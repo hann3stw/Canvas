@@ -139,6 +139,30 @@ object SelectionMask {
         return if (maxX < 0) null else IRect(minX, minY, maxX + 1, maxY + 1)
     }
 
+    /**
+     * After the mask was resampled (transform), its edge pixels are only partly selected while
+     * the moved content there is fully the selected content; lifting it again would leave a
+     * faint copy behind. Partly selected pixels take the highest value around them (3 x 3);
+     * unselected pixels stay unselected, so the area does not grow.
+     */
+    fun solidifyEdges(mask: ByteArray, w: Int, h: Int) {
+        val b = bounds(mask, w, h) ?: return
+        val src = mask.copyOf()
+        for (y in b.top until b.bottom) {
+            val row = y * w
+            for (x in b.left until b.right) {
+                val v = src[row + x].toInt() and 0xFF
+                if (v == 0 || v == 255) continue
+                var m = v
+                for (ny in maxOf(0, y - 1)..minOf(h - 1, y + 1)) for (nx in maxOf(0, x - 1)..minOf(w - 1, x + 1)) {
+                    val n = src[ny * w + nx].toInt() and 0xFF
+                    if (n > m) m = n
+                }
+                mask[row + x] = m.toByte()
+            }
+        }
+    }
+
     fun invert(mask: ByteArray) {
         for (i in mask.indices) mask[i] = (255 - (mask[i].toInt() and 0xFF)).toByte()
     }

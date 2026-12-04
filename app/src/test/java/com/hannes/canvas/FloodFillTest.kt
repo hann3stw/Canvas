@@ -111,4 +111,19 @@ class FloodFillTest {
         // inside only: the ring pixels are never part of the result
         assertEquals(16, r.mask.count { it != 0.toByte() })
     }
+
+    @Test
+    fun wandTakesTheSoftEdgeOfAStroke() {
+        // transparent 7 x 1 row: opaque red core, half transparent red edge, empty outside
+        val px = ByteArray(7 * 4)
+        fun put(x: Int, r: Int, a: Int) { px[x * 4] = r.toByte(); px[x * 4 + 3] = a.toByte() }
+        put(2, 128, 128); put(3, 255, 255); put(4, 128, 128); put(5, 40, 40)
+        val r = FloodFill.run(px, 7, 1, 3, 0, tolerance = 20, expand = 0, gap = 4, rimIntoBarrier = false)!!
+        val sel = (0 until 7).filter { x -> x - r.rect.left in 0 until r.rect.width && r.mask[x - r.rect.left] != 0.toByte() }
+        assertEquals(listOf(2, 3, 4, 5), sel)
+        // seed on the transparent outside: the stroke and its edge are not taken
+        val o = FloodFill.run(px, 7, 1, 0, 0, tolerance = 20, expand = 0, gap = 4, rimIntoBarrier = false)!!
+        val sel2 = (0 until 7).filter { x -> x - o.rect.left in 0 until o.rect.width && o.mask[x - o.rect.left] != 0.toByte() }
+        assertEquals(listOf(0, 1), sel2)
+    }
 }

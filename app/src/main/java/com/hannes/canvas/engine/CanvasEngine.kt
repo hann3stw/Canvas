@@ -1618,6 +1618,7 @@ class CanvasEngine(
             maskTex.release()
             val px = readRegion(compB, fullRect)
             for (i in m.indices) m[i] = px[i * 4]
+            SelectionMask.solidifyEdges(m, docWidth, docHeight)
             val was = selActive
             selActive = SelectionMask.bounds(m, docWidth, docHeight) != null
             entries.add(SelectionPatch(IRect(0, 0, docWidth, docHeight), PatchData.of(oldMask), was))

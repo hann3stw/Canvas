@@ -15,6 +15,7 @@ package com.hannes.canvas.engine
 object FloodFill {
     const val CORE: Byte = 1
     const val RIM: Byte = 2
+    private const val FRINGE = 8
 
     /** [mask] covers [rect] (row-major, rect.width per row): 0 outside, [CORE] or [RIM]. */
     class Result(val mask: ByteArray, val rect: IRect)
@@ -91,7 +92,9 @@ object FloodFill {
             }
         }
 
-        val e = (g + expand.coerceIn(0, 32))
+        val e0 = g + expand.coerceIn(0, 32)
+        // the wand also follows the soft edge of a stroke (see fadedSeed) up to FRINGE px
+        val e = if (rimIntoBarrier) e0 else e0 + FRINGE
         val rect = IRect(
             (minX - e).coerceAtLeast(0), (minY - e).coerceAtLeast(0),
             (maxX + 1 + e).coerceAtMost(w), (maxY + 1 + e).coerceAtMost(h),
@@ -104,11 +107,29 @@ object FloodFill {
             val dst = y * rw
             for (x in 0 until rw) if (filled[src + x] != 0.toByte()) mask[dst + x] = CORE
         }
-        if (e > 0) {
-            if (rimIntoBarrier) dilate(mask, rw, rh, e)
-            else growThrough(mask, rw, rh, e) { x, y -> barrier[(rect.top + y) * w + rect.left + x] == 0.toByte() }
+        if (rimIntoBarrier) {
+            if (e > 0) dilate(mask, rw, rh, e)
+        } else {
+            if (e0 > 0) growThrough(mask, rw, rh, e0) { x, y -> barrier[(rect.top + y) * w + rect.left + x] == 0.toByte() }
+            growThrough(mask, rw, rh, FRINGE) { x, y -> fadedSeed(px, (rect.top + y) * w + rect.left + x, r0, g0, b0, a0, tol) }
         }
         return Result(mask, rect)
+    }
+
+    /**
+     * The anti-aliased edge of an area of the seed color: the same color, only more transparent.
+     * The wand takes these along, so moving a selected stroke leaves no faint outline behind.
+     * (When the seed is transparent nothing is more transparent, so lines are never taken.)
+     */
+    private fun fadedSeed(px: ByteArray, i: Int, r0: Int, g0: Int, b0: Int, a0: Int, tol: Int): Boolean {
+        val o = i * 4
+        val a = px[o + 3].toInt() and 0xFF
+        if (a == 0 || a >= a0) return false
+        if (a < 24) return true // too faint for its color to say anything
+        val t = maxOf(tol, 48)
+        // premultiplied: compare the color scaled to the seed's alpha
+        fun ch(k: Int, c0: Int) = kotlin.math.abs((px[o + k].toInt() and 0xFF) * a0 / a - c0) <= t
+        return ch(0, r0) && ch(1, g0) && ch(2, b0)
     }
 
     /** Binary square dilation of [src] (0/1) by [r] px into a new array. */
@@ -133,14 +154,14 @@ object FloodFill {
     }
 
     /**
-     * Grows the core by up to [r] steps (8-neighbourhood) through pixels where [open] is true
+     * Grows the selected area by up to [r] steps (8-neighbourhood) through pixels where [open] is true
      * only, so the rim never crosses a line; new pixels become [RIM].
      */
     private inline fun growThrough(mask: ByteArray, w: Int, h: Int, r: Int, open: (Int, Int) -> Boolean) {
         var front = IntArray(256)
         var fn = 0
         for (i in mask.indices) {
-            if (mask[i] != CORE) continue
+            if (mask[i] == 0.toByte()) continue
             val x = i % w; val y = i / w
             var edge = false
             for (ny in y - 1..y + 1) for (nx in x - 1..x + 1) {

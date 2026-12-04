@@ -106,4 +106,14 @@ class SelectionMaskTest {
         assertNull(SelectionMask.bounds(ByteArray(16), 4, 4))
         assertNotNull(SelectionMask.ellipse(0f, 0f, 10f, 10f))
     }
+
+    @Test
+    fun solidifyEdgesFillsPartialEdgeWithoutGrowing() {
+        val w = 5; val h = 1
+        val m = byteArrayOf(0, 100, -1, -1, 0)
+        SelectionMask.solidifyEdges(m, w, h)
+        assertEquals(0, at(m, w, 0, 0))
+        assertEquals(255, at(m, w, 1, 0))
+        assertEquals(0, at(m, w, 4, 0))
+    }
 }
