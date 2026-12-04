@@ -30,11 +30,12 @@ import kotlin.math.max
  * drawing) and one picture placed on the canvas as a template.
  */
 class ReferenceController(private val context: Context, private val host: CanvasController) {
-    private val store = ReferenceStore(context)
+    /** Pictures of the open drawing (null while the gallery is shown). */
+    private var store: ReferenceStore? = null
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val _state = MutableStateFlow(store.load())
+    private val _state = MutableStateFlow(RefState())
     val state: StateFlow<RefState> = _state.asStateFlow()
 
     /** Decoded pictures for display, by id (loaded on demand). */
@@ -57,7 +58,21 @@ class ReferenceController(private val context: Context, private val host: Canvas
     private val loading = HashSet<String>()
     private var uploadedId: String? = null
 
-    init {
+    /** Switches to the references of a drawing (null: none open). */
+    fun openStore(dir: File?) {
+        store?.let { st ->
+            main.removeCallbacks(saveRunnable)
+            st.save(_state.value)
+        }
+        main.removeCallbacks(snapRunnable)
+        store = dir?.let { ReferenceStore(it) }
+        loading.clear()
+        _images.value = emptyMap()
+        _thumbs.value = emptyMap()
+        _canvasImage.value = null
+        _adjusting.value = false
+        uploadedId = null
+        _state.value = store?.load() ?: RefState()
         _state.value.items.filter { !it.canvas }.forEach { ensureThumb(it.id) }
     }
 
@@ -66,7 +81,7 @@ class ReferenceController(private val context: Context, private val host: Canvas
         if (save) scheduleSave()
     }
 
-    private val saveRunnable = Runnable { store.save(_state.value) }
+    private val saveRunnable = Runnable { store?.save(_state.value) }
     private fun scheduleSave() {
         main.removeCallbacks(saveRunnable)
         main.postDelayed(saveRunnable, 300)
@@ -76,9 +91,11 @@ class ReferenceController(private val context: Context, private val host: Canvas
 
     /** Loads the display picture of [id] in the background (once). */
     fun ensureImage(id: String) {
+        val st = store ?: return
         if (_images.value.containsKey(id) || !loading.add(id)) return
         scope.launch {
-            val b = withContext(Dispatchers.IO) { store.bitmap(id) }
+            val b = withContext(Dispatchers.IO) { st.bitmap(id) }
+            if (st !== store) return@launch
             loading.remove(id)
             if (b != null) {
                 // keep only what is shown: the active picture and the template
@@ -91,9 +108,11 @@ class ReferenceController(private val context: Context, private val host: Canvas
     }
 
     private fun ensureThumb(id: String) {
+        val st = store ?: return
         if (_thumbs.value.containsKey(id)) return
         scope.launch {
-            val t = withContext(Dispatchers.IO) { store.decode(id, THUMB)?.asImageBitmap() }
+            val t = withContext(Dispatchers.IO) { st.decode(id, THUMB)?.asImageBitmap() }
+            if (st !== store) return@launch
             if (t != null) _thumbs.value = _thumbs.value + (id to t)
         }
     }
@@ -105,9 +124,11 @@ class ReferenceController(private val context: Context, private val host: Canvas
     }
 
     fun importPicture(uri: Uri) {
+        val st = store ?: return
         _busy.value = true
         scope.launch {
-            val id = withContext(Dispatchers.IO) { store.import(context, uri) }
+            val id = withContext(Dispatchers.IO) { st.import(context, uri) }
+            if (st !== store) { _busy.value = false; return@launch }
             _busy.value = false
             if (id == null) {
                 host.showImportant(R.string.ref_import_failed)
@@ -156,7 +177,8 @@ class ReferenceController(private val context: Context, private val host: Canvas
         if (!item.canvas) {
             _images.value = _images.value - id
             _thumbs.value = _thumbs.value - id
-            scope.launch(Dispatchers.IO) { store.delete(id) }
+            val st = store
+            scope.launch(Dispatchers.IO) { st?.delete(id) }
         }
         _state.value.activeItem?.let { if (!it.canvas) ensureImage(it.id) }
     }
@@ -280,9 +302,10 @@ class ReferenceController(private val context: Context, private val host: Canvas
             return
         }
         if (host.tool.value == Tool.TRANSFORM) host.doneTransform()
+        val st = store ?: return
         _busy.value = true
         scope.launch {
-            val bmp = withContext(Dispatchers.IO) { store.decode(id, max(b.docWidth, b.docHeight)) }
+            val bmp = withContext(Dispatchers.IO) { st.decode(id, max(b.docWidth, b.docHeight)) }
             _busy.value = false
             if (bmp == null) {
                 host.showImportant(R.string.ref_import_failed)

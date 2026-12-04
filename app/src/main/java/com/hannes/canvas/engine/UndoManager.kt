@@ -12,6 +12,8 @@ interface UndoEntry {
     val dirty: IRect?
     fun undo(engine: CanvasEngine)
     fun redo(engine: CanvasEngine)
+    /** Layers whose pixels this entry changes (for saving only what changed). */
+    fun pixelLayers(): List<Long> = emptyList()
 }
 
 /**
@@ -84,6 +86,7 @@ class PixelPatch(
 
     override fun undo(engine: CanvasEngine) = swap(engine)
     override fun redo(engine: CanvasEngine) = swap(engine)
+    override fun pixelLayers() = listOf(layerId)
 }
 
 /** Pixels and properties of a layer that was taken out of the document. */
@@ -110,6 +113,7 @@ class LayerPresence(
 
     override fun undo(engine: CanvasEngine) = if (presentAfter) remove(engine) else insert(engine)
     override fun redo(engine: CanvasEngine) = if (presentAfter) insert(engine) else remove(engine)
+    override fun pixelLayers() = listOf(id)
 }
 
 class LayerMove(private val id: Long, private val from: Int, private val to: Int) : UndoEntry {
@@ -152,6 +156,7 @@ class CompoundEntry(private val entries: List<UndoEntry>) : UndoEntry {
     override val dirty: IRect? get() = null
     override fun undo(engine: CanvasEngine) { for (e in entries.asReversed()) e.undo(engine) }
     override fun redo(engine: CanvasEngine) { for (e in entries) e.redo(engine) }
+    override fun pixelLayers() = entries.flatMap { it.pixelLayers() }
 }
 
 class UndoManager(
@@ -161,6 +166,9 @@ class UndoManager(
     private val undoStack = ArrayDeque<UndoEntry>()
     private val redoStack = ArrayDeque<UndoEntry>()
 
+    /** Called for every entry that is pushed, undone or redone. */
+    var onChange: ((UndoEntry) -> Unit)? = null
+
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
@@ -168,10 +176,11 @@ class UndoManager(
         undoStack.addLast(e)
         redoStack.clear()
         trim()
+        onChange?.invoke(e)
     }
 
-    fun popUndo(): UndoEntry? = undoStack.removeLastOrNull()?.also { redoStack.addLast(it) }
-    fun popRedo(): UndoEntry? = redoStack.removeLastOrNull()?.also { undoStack.addLast(it) }
+    fun popUndo(): UndoEntry? = undoStack.removeLastOrNull()?.also { redoStack.addLast(it); onChange?.invoke(it) }
+    fun popRedo(): UndoEntry? = redoStack.removeLastOrNull()?.also { undoStack.addLast(it); onChange?.invoke(it) }
 
     fun clear() {
         undoStack.clear(); redoStack.clear()

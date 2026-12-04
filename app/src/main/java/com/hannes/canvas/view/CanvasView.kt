@@ -62,6 +62,7 @@ class CanvasView(
     private val controller: CanvasController,
     override val docWidth: Int,
     override val docHeight: Int,
+    initial: com.hannes.canvas.engine.InitialDocument? = null,
 ) : SurfaceView(context), CanvasBridge, EngineListener {
 
     private val glRenderer = GLRenderer(
@@ -75,7 +76,7 @@ class CanvasView(
         },
     ).also { it.start("CanvasGL") }
 
-    private val engine = CanvasEngine(docWidth, docHeight, this).also {
+    private val engine = CanvasEngine(docWidth, docHeight, this, initial).also {
         it.layerNamePrefix = context.getString(R.string.layer_name_prefix)
     }
     private var renderer: GLFrontBufferedRenderer<Int>? =
@@ -912,13 +913,31 @@ class CanvasView(
         renderer?.execute { engine.runGl { snapshotComposite(maxSide, onReady) } }
     }
 
+    override fun captureSave(force: Boolean, onReady: (com.hannes.canvas.engine.EngineSave?) -> Unit) {
+        val r = renderer
+        if (r == null) {
+            onReady(null)
+            return
+        }
+        r.execute {
+            var save: com.hannes.canvas.engine.EngineSave? = null
+            engine.runGl { save = captureSave(force, SAVE_THUMB_PX) }
+            onReady(save)
+        }
+    }
+
+    override fun saveFailed() {
+        renderer?.execute { engine.runGl { saveFailed() } }
+    }
+
 
 
     fun release() {
         removeCallbacks(antsTick)
         selectionShown = false
         buttonDetector.reset()
-        renderer?.release(true)
+        // pending work (e.g. taking the last save point) still runs
+        renderer?.release(false)
         renderer = null
         glRenderer.stop(false)
     }
@@ -932,5 +951,6 @@ class CanvasView(
         private const val HANDLE_PX = 36f
         private const val ROTATE_HANDLE_PX = 56f
         private const val FRONT_TOKEN = 0
+        private const val SAVE_THUMB_PX = 720
     }
 }

@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.DropdownMenu
@@ -79,10 +81,18 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEditBrush: (String) -> Unit) {
+fun CanvasScreen(
+    controller: CanvasController,
+    onOpenSettings: () -> Unit,
+    onEditBrush: (String) -> Unit,
+    onGallery: () -> Unit,
+    onExport: (com.hannes.canvas.storage.ExportFormat, ExportTarget) -> Unit,
+    busy: Boolean,
+) {
     val settings by controller.settings.state.collectAsState()
+    var exportOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        TopBar(controller, onOpenSettings, onEditBrush, Modifier.align(Alignment.TopCenter))
+        TopBar(controller, onOpenSettings, onEditBrush, onGallery, { exportOpen = true }, Modifier.align(Alignment.TopCenter))
         SideBar(
             controller,
             Modifier
@@ -101,6 +111,14 @@ fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEdi
         SelectionBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         TransformBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         ColorDropOverlay(controller)
+        if (busy) {
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) {}, contentAlignment = Alignment.Center) {
+                androidx.compose.material3.CircularProgressIndicator()
+            }
+        }
+    }
+    if (exportOpen) {
+        ExportDialog(1, onDismiss = { exportOpen = false }, onExport = { f, t -> exportOpen = false; onExport(f, t) })
     }
 }
 
@@ -144,6 +162,8 @@ private fun TopBar(
     controller: CanvasController,
     onOpenSettings: () -> Unit,
     onEditBrush: (String) -> Unit,
+    onGallery: () -> Unit,
+    onExport: () -> Unit,
     modifier: Modifier,
 ) {
     val tool by controller.tool.collectAsState()
@@ -170,12 +190,15 @@ private fun TopBar(
             Modifier.fillMaxSize().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            BarIcon(Icons.Filled.GridView, stringResource(R.string.gallery_title)) { onGallery() }
             Text(
-                stringResource(R.string.app_name),
+                controller.session.meta?.name ?: stringResource(R.string.app_name),
                 color = CanvasColors.Icon,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
-                modifier = Modifier.padding(horizontal = 8.dp),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 220.dp),
             )
             Box {
                 BarIcon(Icons.Filled.Build, stringResource(R.string.actions)) { actionsOpen = true }
@@ -194,6 +217,10 @@ private fun TopBar(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.paper)) },
                         onClick = { actionsOpen = false; paperOpen = true },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.export) + "…") },
+                        onClick = { actionsOpen = false; onExport() },
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings)) },
@@ -345,7 +372,7 @@ private fun SideBar(controller: CanvasController, modifier: Modifier) {
 }
 
 @Composable
-private fun FeedbackPill(controller: CanvasController, modifier: Modifier) {
+internal fun FeedbackPill(controller: CanvasController, modifier: Modifier) {
     val fb by controller.feedback.collectAsState()
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(fb?.seq) {

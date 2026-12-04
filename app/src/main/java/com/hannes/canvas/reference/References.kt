@@ -127,8 +127,8 @@ object RefGeometry {
  * Reference pictures on disk (app storage) plus the reference state (refs.json).
  * Pictures are kept as imported; decoded ones are cached (downscaled for display).
  */
-class ReferenceStore(context: Context) {
-    private val dir = File(context.filesDir, "references").apply { mkdirs() }
+class ReferenceStore(private val dir: File) {
+    init { dir.mkdirs() }
     private val stateFile = File(dir, "refs.json")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     /** The last few decoded pictures (they are large). */

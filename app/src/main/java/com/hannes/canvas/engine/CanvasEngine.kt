@@ -80,10 +80,32 @@ interface EngineListener {
  * All OpenGL work: document textures, stroke buffer, compositing and display.
  * Every method runs on the GL thread of [GLFrontBufferedRenderer].
  */
+/** A drawing to start with (loaded from disk or newly created). */
+class InitialDocument(
+    /** Bottom -> top, with the painted part of each layer (empty if nothing). */
+    val layers: List<Pair<Long, LayerProps>>,
+    val pixels: Map<Long, com.hannes.canvas.storage.LayerPixels>,
+    val currentIndex: Int,
+    val backgroundColor: Int,
+    val backgroundVisible: Boolean,
+)
+
+/** A save point of the drawing, taken on the GL thread. */
+class EngineSave(
+    val layers: List<Pair<Long, LayerProps>>,
+    val currentIndex: Int,
+    val backgroundColor: Int,
+    val backgroundVisible: Boolean,
+    /** Full-size pixels of the layers that changed since the last save point. */
+    val changed: Map<Long, ByteArray>,
+    val thumb: android.graphics.Bitmap,
+)
+
 class CanvasEngine(
     private val docWidth: Int,
     private val docHeight: Int,
     private val listener: EngineListener,
+    private val initial: InitialDocument? = null,
 ) : GLFrontBufferedRenderer.Callback<Int> {
 
     private val main = Handler(Looper.getMainLooper())
@@ -258,9 +280,31 @@ class CanvasEngine(
         Matrix.orthoM(docProj, 0, 0f, docWidth.toFloat(), 0f, docHeight.toFloat(), -1f, 1f)
 
         val doc = Document(docWidth, docHeight)
-        doc.layers.add(Layer(doc.newLayerId(), "$layerNamePrefix 1", RenderTarget(docWidth, docHeight)))
-        doc.currentIndex = 0
+        val init = initial
+        if (init != null && init.layers.isNotEmpty()) {
+            for ((id, props) in init.layers) {
+                val layer = Layer(id, props.name, RenderTarget(docWidth, docHeight))
+                layer.setProps(props)
+                val px = init.pixels[id]
+                if (px != null && !px.isEmpty) {
+                    writeRegion(layer.target, IRect(px.left, px.top, px.left + px.width, px.top + px.height), px.data)
+                }
+                doc.layers.add(layer)
+                doc.reserveIds(id)
+                savedLayers.add(id)
+            }
+            doc.currentIndex = init.currentIndex.coerceIn(0, doc.layers.size - 1)
+            doc.backgroundColor = init.backgroundColor or 0xFF000000.toInt()
+            doc.backgroundVisible = init.backgroundVisible
+        } else {
+            doc.layers.add(Layer(doc.newLayerId(), "$layerNamePrefix 1", RenderTarget(docWidth, docHeight)))
+            doc.currentIndex = 0
+        }
         document = doc
+        undo.onChange = { e ->
+            dirtyLayers.addAll(e.pixelLayers())
+            unsaved = true
+        }
         compositeRegion(IRect(0, 0, docWidth, docHeight))
         publishLayers()
         main.post { listener.onDocumentReady(docWidth, docHeight) }
@@ -426,6 +470,52 @@ class CanvasEngine(
     /** The whole picture (all layers + background), at most [maxSide] px, for the canvas reference. */
     fun snapshotComposite(maxSide: Int, onReady: (android.graphics.Bitmap) -> Unit) {
         if (document == null) return
+        val bmp = readComposite(maxSide)
+        main.post { onReady(bmp) }
+    }
+
+    // ------------------------------------------------------------- saving
+
+    /** Layers whose pixels changed since the last save point. */
+    private val dirtyLayers = HashSet<Long>()
+    /** Layers that are on disk. */
+    private val savedLayers = HashSet<Long>()
+    /** Anything changed since the last save point (pixels, layers, properties, background). */
+    private var unsaved = false
+
+    /**
+     * Takes a save point: properties of all layers, pixels of the changed ones and a thumbnail.
+     * Null while painting or transforming, or when nothing changed (unless [force]).
+     */
+    fun captureSave(force: Boolean, thumbSide: Int): EngineSave? {
+        val doc = document ?: return null
+        if (strokeActive || transform != null) return null
+        if (!unsaved && !force) return null
+        val changed = HashMap<Long, ByteArray>()
+        for (l in doc.layers) {
+            if (l.id in dirtyLayers || l.id !in savedLayers) changed[l.id] = readRegion(l.target, fullRect)
+        }
+        dirtyLayers.clear()
+        savedLayers.clear()
+        doc.layers.forEach { savedLayers.add(it.id) }
+        unsaved = false
+        return EngineSave(
+            layers = doc.layers.map { it.id to it.props() },
+            currentIndex = doc.currentIndex,
+            backgroundColor = doc.backgroundColor,
+            backgroundVisible = doc.backgroundVisible,
+            changed = changed,
+            thumb = readComposite(thumbSide),
+        )
+    }
+
+    /** A save could not be written: write everything again next time. */
+    fun saveFailed() {
+        savedLayers.clear()
+        unsaved = true
+    }
+
+    private fun readComposite(maxSide: Int): android.graphics.Bitmap {
         val f = maxSide.toFloat() / maxOf(docWidth, docHeight)
         val tw = (docWidth * f).toInt().coerceAtLeast(1)
         val th = (docHeight * f).toInt().coerceAtLeast(1)
@@ -444,7 +534,7 @@ class CanvasEngine(
         buf.position(0)
         val bmp = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888)
         bmp.copyPixelsFromBuffer(buf)
-        main.post { onReady(bmp) }
+        return bmp
     }
 
     /**
@@ -1180,6 +1270,7 @@ class CanvasEngine(
         val layer = document?.layerById(id) ?: return
         val before = liveProps.getOrPut(id) { layer.props() }
         layer.setProps(props)
+        unsaved = true
         if (commit) {
             liveProps.remove(id)
             if (before != props) undo.push(LayerPropsChange(id, before, props))
@@ -1242,6 +1333,7 @@ class CanvasEngine(
 
     fun setBackground(visible: Boolean, color: Int) {
         val doc = document ?: return
+        unsaved = true
         doc.backgroundVisible = visible
         doc.backgroundColor = color or 0xFF000000.toInt()
         compositeAll()

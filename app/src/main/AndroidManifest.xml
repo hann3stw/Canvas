@@ -48,6 +48,8 @@
                 <data android:pathPattern=".*\\..*\\.brushset" />
                 <data android:pathPattern=".*\\.brush" />
                 <data android:pathPattern=".*\\..*\\.brush" />
+                <data android:pathPattern=".*\\.canvas" />
+                <data android:pathPattern=".*\\..*\\.canvas" />
             </intent-filter>
             <intent-filter android:label="@string/import_brushes">
                 <action android:name="android.intent.action.SEND" />

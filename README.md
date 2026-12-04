@@ -28,5 +28,5 @@ Procreate-style drawing app for Android (optimized for Samsung Galaxy Tab S8 + S
       clipping masks, visibility, rename, thumbnails, background color; layer changes are undoable
 - [x] Phase 4 – color picker (done: classic square + hue, HSB / RGB / hex values, palettes, my colors; fill: bucket with tolerance / expand / reference, color drop), selection (done: lasso, rectangle, ellipse, magic wand, paint; add / subtract, invert, feather, copy / cut to layer, fill, delete, move outline), transform (done: free with proportional scaling and rotation, distort, warp, flip, 90°, two-finger move / scale / rotate)
 - [x] Phase 5 – reference images: floating window with tabs (gallery, camera, live view of the drawing), zoom / move with fingers, pick colors with the pen, grayscale, mirror; template placed on the canvas (opacity, move / scale / rotate); import as layer
-- [ ] Phase 6 – gallery, saving, export
+- [x] Phase 6 – gallery (folders / stacks by drag and drop, sorting, multi-select, rename, duplicate, delete), new canvas (screen size, presets, custom size, white / transparent / color / picture background), autosave, export to PNG, JPG, PSD (layers), PDF and .canvas (save to device or share), .canvas import
 - [ ] Phase 7 – timelapse

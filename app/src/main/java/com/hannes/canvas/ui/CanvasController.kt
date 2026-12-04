@@ -34,6 +34,7 @@ import com.hannes.canvas.engine.LayerProps
 import com.hannes.canvas.engine.LayersState
 import com.hannes.canvas.engine.SelectOp
 import com.hannes.canvas.engine.TransformMode
+import com.hannes.canvas.storage.DrawingStore
 
 enum class Tool { BRUSH, ERASER, SMUDGE, FILL, SELECT, TRANSFORM }
 
@@ -86,6 +87,9 @@ interface CanvasBridge {
     fun setReferencePlacement(m: FloatArray?, opacity: Float, gray: Boolean)
     /** Picture of the whole drawing, at most [maxSide] px (delivered on the main thread). */
     fun snapshotCanvas(maxSide: Int, onReady: (Bitmap) -> Unit)
+    /** Takes a save point (null: nothing to save right now); answered on the GL thread, also after release(). */
+    fun captureSave(force: Boolean, onReady: (com.hannes.canvas.engine.EngineSave?) -> Unit)
+    fun saveFailed()
 }
 
 /**
@@ -262,8 +266,16 @@ class CanvasController(
     val paper: StateFlow<PaperType> = _paper.asStateFlow()
     fun setPaper(p: PaperType) {
         _paper.value = p
+        // also the paper of new drawings
         prefs.edit().putString("paper", p.name).apply()
+        session.onChanged(force = true)
     }
+
+    /** Paper of a drawing that was opened. */
+    fun loadPaper(p: PaperType) { _paper.value = p }
+
+    /** Paper for a new drawing: the one chosen last. */
+    val defaultPaper: PaperType get() = PaperType.of(prefs.getString("paper", null))
 
     val currentBrush: Brush get() = brushFor(_tool.value)
 
@@ -522,6 +534,7 @@ class CanvasController(
     fun onLayersChanged(s: LayersState) {
         _layers.value = s
         refs.onCanvasChanged()
+        session.onChanged()
         val ids = s.layers.map { it.id }.toSet()
         if (_thumbnails.value.keys.any { it !in ids }) _thumbnails.value = _thumbnails.value.filterKeys { it in ids }
     }
@@ -624,6 +637,7 @@ class CanvasController(
         _canUndo.value = u
         _canRedo.value = r
         refs.onCanvasChanged()
+        session.onChanged()
     }
 
     fun show(@StringRes res: Int, @StringRes argRes: Int? = null, arg: String? = null) {
@@ -771,4 +785,8 @@ class CanvasController(
 
     /** Reference pictures (floating window and template on the canvas). */
     val refs = ReferenceController(context, this)
+
+    /** The drawings on disk and the one that is open. */
+    val drawings = DrawingStore(context)
+    val session = DrawingSession(this, drawings)
 }

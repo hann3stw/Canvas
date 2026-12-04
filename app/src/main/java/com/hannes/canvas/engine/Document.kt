@@ -66,6 +66,9 @@ class Document(val width: Int, val height: Int) {
 
     fun newLayerId() = nextId++
 
+    /** Ids loaded from a file are taken. */
+    fun reserveIds(upTo: Long) { if (nextId <= upTo) nextId = upTo + 1 }
+
     val current: Layer? get() = layers.getOrNull(currentIndex)
 
     fun layerById(id: Long) = layers.firstOrNull { it.id == id }

@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -23,15 +24,30 @@ import com.hannes.canvas.input.PenEventHub
 import com.hannes.canvas.ui.BrushEditorScreen
 import com.hannes.canvas.ui.ButtonTestScreen
 import com.hannes.canvas.ui.CanvasScreen
+import com.hannes.canvas.ui.GalleryScreen
+import com.hannes.canvas.ui.toInitial
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.cancel
 import com.hannes.canvas.ui.SettingsScreen
 import com.hannes.canvas.ui.theme.CanvasTheme
 import com.hannes.canvas.view.CanvasView
 
 class MainActivity : ComponentActivity() {
-    private lateinit var canvasView: CanvasView
+    private var canvasView: CanvasView? = null
     private val hub = PenEventHub()
+    private lateinit var root: FrameLayout
+    private val scope = MainScope()
+    private val prefs by lazy { getSharedPreferences("app_state", MODE_PRIVATE) }
 
-    private enum class Screen { CANVAS, SETTINGS, BUTTON_TEST, BRUSH_EDITOR }
+    private enum class Screen { GALLERY, CANVAS, SETTINGS, BUTTON_TEST, BRUSH_EDITOR }
+
+    private var screen by mutableStateOf(Screen.GALLERY)
+    /** Where "back" from the settings goes. */
+    private var settingsReturn = Screen.GALLERY
+    private var opening by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,20 +59,63 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        // Default canvas: 1.5x the screen resolution (landscape) so it stays sharp when zoomed in.
-        val bounds = windowManager.maximumWindowMetrics.bounds
-        val docW = (maxOf(bounds.width(), bounds.height()) * 3) / 2
-        val docH = (minOf(bounds.width(), bounds.height()) * 3) / 2
-        canvasView = CanvasView(this, app.controller, docW, docH)
-
         val compose = ComposeView(this).apply {
             setContent { CanvasTheme { AppRoot(app) } }
         }
-        val root = FrameLayout(this)
-        root.addView(canvasView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root = FrameLayout(this)
         root.addView(compose, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        // continue with the drawing that was open
+        prefs.getString(KEY_OPEN, null)?.let { openDrawing(it) }
         if (savedInstanceState == null) handleImportIntent(intent)
+    }
+
+    /** Default canvas: 1.5x the screen resolution (landscape) so it stays sharp when zoomed in. */
+    private fun screenCanvasSize(): Pair<Int, Int> {
+        val bounds = windowManager.maximumWindowMetrics.bounds
+        return (maxOf(bounds.width(), bounds.height()) * 3) / 2 to (minOf(bounds.width(), bounds.height()) * 3) / 2
+    }
+
+    private fun openDrawing(id: String) {
+        if (opening || canvasView != null) return
+        val app = application as CanvasApp
+        opening = true
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { app.drawings.onWriter { app.drawings.load(id) } }
+            opening = false
+            if (loaded == null) {
+                prefs.edit().remove(KEY_OPEN).apply()
+                app.controller.showImportant(R.string.gallery_open_failed)
+                screen = Screen.GALLERY
+                return@launch
+            }
+            val m = loaded.meta
+            val view = CanvasView(this@MainActivity, app.controller, m.width, m.height, loaded.toInitial())
+            root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            canvasView = view
+            app.controller.session.opened(m)
+            prefs.edit().putString(KEY_OPEN, m.id).apply()
+            screen = Screen.CANVAS
+        }
+    }
+
+    /** Saves the drawing, closes the canvas and shows the gallery. */
+    private fun closeDrawing() {
+        val app = application as CanvasApp
+        val view = canvasView ?: run { screen = Screen.GALLERY; return }
+        val c = app.controller
+        if (c.tool.value == com.hannes.canvas.ui.Tool.TRANSFORM) c.doneTransform()
+        c.session.save {
+            c.session.closed()
+            hub.stylusSink = null
+            if (c.bridge === view) c.bridge = null
+            view.release()
+            root.removeView(view)
+            canvasView = null
+            prefs.edit().remove(KEY_OPEN).apply()
+            app.gallery.refresh()
+            screen = Screen.GALLERY
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -74,34 +133,60 @@ class MainActivity : ComponentActivity() {
                 else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
             else -> null
         } ?: return
-        (application as CanvasApp).controller.importBrushes(this, uri)
+        val app = application as CanvasApp
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: ""
+        if (name.endsWith(".canvas", ignoreCase = true)) app.gallery.importArchive(uri)
+        else app.controller.importBrushes(this, uri)
         // don't import the same file again after a configuration change
         intent?.action = Intent.ACTION_MAIN
     }
 
     @Composable
     private fun AppRoot(app: CanvasApp) {
-        var screen by rememberSaveable { mutableStateOf(Screen.CANVAS) }
         var editBrushId by rememberSaveable { mutableStateOf("") }
-        LaunchedEffect(screen) {
-            canvasView.inputEnabled = screen == Screen.CANVAS
-            if (screen == Screen.CANVAS) {
-                hub.stylusSink = canvasView::observeStylus
-                canvasView.redraw()
-            } else if (screen != Screen.BUTTON_TEST) {
+        val galleryBusy by app.gallery.busy.collectAsState()
+        val folder by app.gallery.folder.collectAsState()
+        // back: from the canvas to the gallery, out of a folder
+        androidx.activity.compose.BackHandler(enabled = screen == Screen.CANVAS) { closeDrawing() }
+        androidx.activity.compose.BackHandler(enabled = screen == Screen.GALLERY && folder != null) { app.gallery.openFolder(null) }
+        val s = screen
+        LaunchedEffect(s, canvasView) {
+            val v = canvasView
+            v?.inputEnabled = s == Screen.CANVAS
+            if (s == Screen.CANVAS && v != null) {
+                hub.stylusSink = v::observeStylus
+                v.redraw()
+            } else if (s != Screen.BUTTON_TEST) {
                 hub.stylusSink = null
             }
         }
-        when (screen) {
+        when (s) {
+            Screen.GALLERY -> GalleryScreen(
+                app.controller,
+                app.gallery,
+                screenCanvas = screenCanvasSize(),
+                opening = opening,
+                onOpen = { openDrawing(it) },
+                onOpenSettings = { settingsReturn = Screen.GALLERY; screen = Screen.SETTINGS },
+            )
             Screen.CANVAS -> CanvasScreen(
                 app.controller,
-                onOpenSettings = { screen = Screen.SETTINGS },
+                onOpenSettings = { settingsReturn = Screen.CANVAS; screen = Screen.SETTINGS },
                 onEditBrush = { editBrushId = it; screen = Screen.BRUSH_EDITOR },
+                onGallery = { closeDrawing() },
+                onExport = { format, target ->
+                    app.controller.session.meta?.id?.let { app.gallery.export(listOf(it), format, target) }
+                },
+                busy = galleryBusy,
             )
             Screen.BRUSH_EDITOR -> BrushEditorScreen(app.brushes, editBrushId, onBack = { screen = Screen.CANVAS })
             Screen.SETTINGS -> SettingsScreen(
                 app.settings,
-                onBack = { screen = Screen.CANVAS },
+                onBack = { screen = if (canvasView != null) settingsReturn else Screen.GALLERY },
                 onOpenButtonTest = { screen = Screen.BUTTON_TEST },
             )
             Screen.BUTTON_TEST -> ButtonTestScreen(hub, app.settings, onBack = { screen = Screen.SETTINGS })
@@ -139,9 +224,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        // the app may be closed in the background: save now
+        if (canvasView != null) (application as CanvasApp).controller.session.save(null)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         hub.stylusSink = null
-        canvasView.release()
+        val c = (application as CanvasApp).controller
+        canvasView?.let { v ->
+            c.session.closed()
+            if (c.bridge === v) c.bridge = null
+            v.release()
+        }
+        canvasView = null
+        scope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val KEY_OPEN = "open_drawing"
     }
 }

@@ -17,6 +17,9 @@ class CanvasApp : Application() {
         private set
     lateinit var brushes: BrushLibrary
         private set
+    lateinit var gallery: com.hannes.canvas.ui.GalleryController
+        private set
+    val drawings get() = controller.drawings
 
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +31,7 @@ class CanvasApp : Application() {
             (listOf(PaperType.CLOUDS, PaperType.FINE) + PaperType.entries.map { it.texture } + BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
         }, "BrushTextures").apply { priority = Thread.MIN_PRIORITY }.start()
         controller = CanvasController(this, settings, brushes)
+        gallery = com.hannes.canvas.ui.GalleryController(this, controller)
         syncLanguage()
     }
 
