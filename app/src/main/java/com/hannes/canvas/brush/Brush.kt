@@ -139,6 +139,8 @@ data class Brush(
     val pigmentVariation: Float = 0f,
     /** Transparent paint: overlapping colors mix like glazes (multiply). */
     val transparentPigment: Boolean = false,
+    /** Waxy layers (colored pencil, crayon): a new color mixes with the one underneath like pigment. */
+    val pigmentLayering: Boolean = false,
 
     // Wet mix: paint mixes with the colors already on the layer
     val wetDilution: Float = 0f,

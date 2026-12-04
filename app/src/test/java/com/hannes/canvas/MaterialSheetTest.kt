@@ -30,7 +30,7 @@ class MaterialSheetTest {
     /** Applies one stroke to a premultiplied RGBA float layer, like applyStroke() in the shader. */
     private fun apply(
         layer: FloatArray, alpha: FloatArray, color: Int, opacity: Float, multiply: Boolean,
-        pickup: Float = 0f, offX: Int = 0, offY: Int = 0,
+        pickup: Float = 0f, offX: Int = 0, offY: Int = 0, layering: Boolean = false,
     ) {
         val cr = ((color shr 16) and 0xFF) / 255f
         val cg = ((color shr 8) and 0xFF) / 255f
@@ -55,6 +55,11 @@ class MaterialSheetTest {
                     sb += (before[q + 2] / pa - sb) * t
                 }
             }
+            if (layering) {
+                val m = paintMix(floatArrayOf(layer[o], layer[o + 1], layer[o + 2], la), floatArrayOf(sr, sg, sb, 1f), k)
+                for (c in 0..3) layer[o + c] = m[c]
+                continue
+            }
             if (multiply) {
                 val lr = if (la > 0f) layer[o] / la else 1f
                 val lg = if (la > 0f) layer[o + 1] / la else 1f
@@ -77,23 +82,23 @@ class MaterialSheetTest {
         val op = b.defaultOpacity
         val mul = b.transparentPigment
         // 1: S-curve with pressure swell
-        apply(layer, BrushPreview.coverage(b, w / 2, h, size, paper, seed = 11).let { pad(it, w / 2, h) }, c1, op, mul)
+        apply(layer, BrushPreview.coverage(b, w / 2, h, size, paper, seed = 11).let { pad(it, w / 2, h) }, c1, op, mul, layering = b.pigmentLayering)
         // 2: light pressure line, 3: heavy line crossing it in a second color (paint picks up the first)
-        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.2f, w * 0.95f, h * 0.35f, 0.15f, 0.35f), 22), c1, op, mul)
+        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.2f, w * 0.95f, h * 0.35f, 0.15f, 0.35f), 22), c1, op, mul, layering = b.pigmentLayering)
         val x0 = w * 0.6f; val y0 = h * 0.85f; val x1 = w * 0.85f; val y1 = h * 0.15f
         if (b.colorPickup > 0f) {
-            paintDirect(layer, b, c2, op, line(x0, y0, x1, y1, 0.5f, 1f), size)
+            paintDirect(layer, b, c2, op, line(x0, y0, x1, y1, 0.5f, 1f), size, paper)
             // scrubbing back and forth over the first color: the longer, the more it mixes
             val zig = (0..10).map { k ->
                 val t = k / 10f
                 InputPoint(w * 0.62f + t * w * 0.3f, h * (if (k % 2 == 0) 0.17f else 0.4f), 0.8f, 0.3f, 0f, k * 8.0)
             }
-            paintDirect(layer, b, c2, op, zig, size)
+            paintDirect(layer, b, c2, op, zig, size, paper)
         } else {
-            apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(x0, y0, x1, y1, 0.5f, 1f), 33), c2, op, mul)
+            apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(x0, y0, x1, y1, 0.5f, 1f), 33), c2, op, mul, layering = b.pigmentLayering)
         }
         // 4: tilted pen (side shading)
-        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.7f, w * 0.97f, h * 0.62f, 0.4f, 0.7f, tilt = 1.25f), 44), c1, op, mul)
+        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.7f, w * 0.97f, h * 0.62f, 0.4f, 0.7f, tilt = 1.25f), 44), c1, op, mul, layering = b.pigmentLayering)
         return layer
     }
 
@@ -101,7 +106,12 @@ class MaterialSheetTest {
      * CPU version of the color mixing paint path (Shaders.MIX_FS + DAB_FS mode 4): every dab
      * updates the reservoir from the layer and is applied straight onto the layer.
      */
-    private fun paintDirect(layer: FloatArray, b: Brush, color: Int, opacity: Float, pts: List<InputPoint>, size: Float) {
+    private fun paintDirect(layer: FloatArray, b: Brush, color: Int, opacity: Float, pts: List<InputPoint>, size: Float, paper: PaperType) {
+        val tooth = (b.paperTooth * paper.tooth).coerceIn(0f, 1f)
+        val paperTex = com.hannes.canvas.brush.BrushTextures.get(paper.texture)
+        val fineTex = com.hannes.canvas.brush.BrushTextures.get(PaperType.FINE)
+        val paperScale = paper.scale * com.hannes.canvas.brush.BrushTextures.PAPER_SIZE
+        val tf = b.toothFineness.coerceIn(0f, 1f)
         val paint = floatArrayOf(((color shr 16) and 0xFF) / 255f, ((color shr 8) and 0xFF) / 255f, (color and 0xFF) / 255f)
         val res = paint.copyOf()
         val pick = b.colorPickup * 0.9f
@@ -145,7 +155,16 @@ class MaterialSheetTest {
                     if (d >= 1f) continue
                     var f = ((1f - d) / maxOf(1f - b.hardness, 0.05f)).coerceIn(0f, 1f)
                     f = f * f * (3 - 2 * f)
-                    val k0 = (f * alpha * opacity).coerceIn(0f, 0.995f)
+                    var k0 = (f * alpha * opacity).coerceIn(0f, 0.995f)
+                    if (tooth > 0f && paperTex != null && fineTex != null) {
+                        val hpP = paperTex.sample(px / paperScale, py / paperScale, wrap = true)
+                        val hp = hpP + (fineTex.sample(px / PaperType.FINE_SIZE.toFloat(), py / PaperType.FINE_SIZE.toFloat(), wrap = true) - hpP) * tf
+                        val depth = f * alpha * (2.6f - 1.4f * tooth)
+                        val soft = 0.12f - 0.06f * tf
+                        val e0 = 1f - depth - soft; val e1 = 1f - depth + soft
+                        val tt = ((hp - e0) / (e1 - e0)).coerceIn(0f, 1f)
+                        k0 *= 1f + (tt * tt * (3 - 2 * tt) - 1f) * tooth
+                    }
                     val kk = 1f - Math.pow((1f - k0).toDouble(), travel.toDouble()).toFloat()
                     val o = (py * w + px) * 4
                     val sx = (px - dx).toInt().coerceIn(0, w - 1); val sy = (py - dy).toInt().coerceIn(0, h - 1)

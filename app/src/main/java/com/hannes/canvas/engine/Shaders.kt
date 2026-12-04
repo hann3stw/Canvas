@@ -21,6 +21,22 @@ out vec4 o;
 void main() { o = uColor; }
 """
 
+    /** Pigment-like color mixing, shared by the paint, smudge and stroke shaders. */
+    const val PIGMENT_LIB = """
+// Pigment-like (subtractive) mixing: weighted geometric mean, so yellow + blue gives green
+vec3 pigmentMix(vec3 a, vec3 b, float t) {
+    return exp(mix(log(max(a, vec3(0.02))), log(max(b, vec3(0.02))), clamp(t, 0.0, 1.0)));
+}
+
+// premultiplied; paper (transparent) blends normally
+vec4 paintMix(vec4 a, vec4 b, float t) {
+    float al = mix(a.a, b.a, t);
+    if (a.a < 0.002 || b.a < 0.002 || al < 0.0001) return mix(a, b, t);
+    float tw = t * b.a / al;
+    return vec4(pigmentMix(a.rgb / a.a, b.rgb / b.a, tw) * al, al);
+}
+"""
+
     /**
      * Shared by the live composite and the bake: turns the stroke coverage into paint
      * (wet edges, granulation, pigment variation, transparent glazing) and applies it
@@ -36,7 +52,7 @@ uniform vec4 uStrokeColor; // rgb straight color, a = stroke opacity
 uniform int uAlphaLock;
 uniform sampler2D uColorBuf; // per-dab stroke color (premultiplied), if uColorDyn == 1
 uniform int uColorDyn;
-uniform int uMultiply;     // transparent pigment: colors mix subtractively with the layer
+uniform int uMultiply;     // 1 transparent glaze (multiply), 2 pigment layering (colored pencil)
 uniform float uWetEdges;
 uniform float uEdgeRadius; // document px
 uniform float uGranulation;
@@ -58,7 +74,10 @@ float covAt(vec2 doc) {
     return c;
 }
 
+float gRim = 0.0; // set by strokeAlpha: how much of the dried rim this pixel is
+
 float strokeAlpha(vec2 doc) {
+    gRim = 0.0;
     float cov = covAt(doc);
     float a = cov;
     if (uWetEdges > 0.0) {
@@ -83,6 +102,7 @@ float strokeAlpha(vec2 doc) {
         float mask = smoothstep(t - 0.07, t + 0.07, rel);
         // pigment flows outwards and dries darker at the rim
         float rim = smoothstep(0.08, 0.5, 1.0 - mean / mx);
+        gRim = rim * mask;
         a = mx * mask * (1.0 - 0.35 * uWetEdges + 0.95 * uWetEdges * rim);
     }
     if (a <= 0.0) return 0.0;
@@ -115,15 +135,24 @@ vec4 applyStroke(vec4 s, vec2 doc) {
         vec4 cb = texture(uColorBuf, doc / uDocSize);
         if (cb.a > 0.002) sc = cb.rgb / cb.a;
     }
+    // dried watercolor edge: darker and a little less saturated
+    if (gRim > 0.0) {
+        float g = dot(sc, vec3(0.299, 0.587, 0.114));
+        sc = mix(sc, vec3(g), 0.25 * uWetEdges * gRim) * (1.0 - 0.3 * uWetEdges * gRim);
+    }
     vec3 lc = s.a > 0.0 ? s.rgb / s.a : vec3(1.0);
     if (uAlphaLock == 1) {
-        vec3 nc = uMultiply == 1 ? lc * sc : sc;
+        vec3 nc = uMultiply == 1 ? lc * sc : uMultiply == 2 ? pigmentMix(lc, sc, 0.7) : sc;
         s.rgb = s.a * mix(lc, nc, k);
         return s;
     }
     if (uMultiply == 1) {
         vec3 rgb = k * (1.0 - s.a) * sc + s.a * lc * (1.0 - k + k * sc);
         return vec4(rgb, k + s.a - k * s.a);
+    }
+    if (uMultiply == 2) {
+        // waxy layers: the new color mixes with the one underneath like pigment
+        return paintMix(s, vec4(sc, 1.0), k);
     }
     return vec4(sc * k, k) + s * (1.0 - k);
 }
@@ -138,7 +167,7 @@ uniform sampler2D uLayer;
 uniform float uOpacity;
 uniform int uMode;
 out vec4 o;
-""" + STROKE_LIB + """
+""" + PIGMENT_LIB + STROKE_LIB + """
 float overlayCh(float s, float d) {
     return d <= 0.5 ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d);
 }
@@ -211,7 +240,7 @@ precision highp float;
 in vec2 vDoc;
 uniform sampler2D uLayerCopy;
 out vec4 o;
-""" + STROKE_LIB + """
+""" + PIGMENT_LIB + STROKE_LIB + """
 void main() {
     o = applyStroke(texture(uLayerCopy, vDoc / uDocSize), vDoc);
 }
@@ -296,20 +325,7 @@ uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
 out vec4 o;
-
-// Pigment-like (subtractive) mixing: weighted geometric mean, so yellow + blue gives green
-vec3 pigmentMix(vec3 a, vec3 b, float t) {
-    return exp(mix(log(max(a, vec3(0.02))), log(max(b, vec3(0.02))), clamp(t, 0.0, 1.0)));
-}
-
-// premultiplied; paper (transparent) blends normally
-vec4 paintMix(vec4 a, vec4 b, float t) {
-    float al = mix(a.a, b.a, t);
-    if (a.a < 0.002 || b.a < 0.002 || al < 0.0001) return mix(a, b, t);
-    float tw = t * b.a / al;
-    return vec4(pigmentMix(a.rgb / a.a, b.rgb / b.a, tw) * al, al);
-}
-void main() {
+""" + PIGMENT_LIB + """void main() {
     float f;
     if (uShapeMode == 0) {
         float d = length(vLocal);
@@ -358,8 +374,13 @@ void main() {
     } else if (uOutMode == 3) {
         // smudge: drag the paint from the previous dab position (uLayer = copy of the layer)
         vec4 here = texture(uLayer, vDocPos / uDocSize);
-        vec4 src = texture(uLayer, (vDocPos - uDelta) / uDocSize);
-        o = mix(here, src, clamp(c * uColor.a, 0.0, 1.0));
+        // a blending stump also softens: average a small neighbourhood of the dragged paint
+        vec2 sp = vDocPos - uDelta;
+        float br = vRadius * 0.12;
+        vec4 src = (texture(uLayer, sp / uDocSize) * 2.0
+            + texture(uLayer, (sp + vec2(br, 0.0)) / uDocSize) + texture(uLayer, (sp - vec2(br, 0.0)) / uDocSize)
+            + texture(uLayer, (sp + vec2(0.0, br)) / uDocSize) + texture(uLayer, (sp - vec2(0.0, br)) / uDocSize)) / 6.0;
+        o = paintMix(here, src, clamp(c * uColor.a, 0.0, 1.0));
     } else {
         vec3 col = vColor.rgb;
         if (vColor.a > 0.0) {
@@ -393,20 +414,7 @@ uniform float uSampleR;
 uniform float uPick;
 uniform float uReload;
 out vec4 o;
-
-// Pigment-like (subtractive) mixing: weighted geometric mean, so yellow + blue gives green
-vec3 pigmentMix(vec3 a, vec3 b, float t) {
-    return exp(mix(log(max(a, vec3(0.02))), log(max(b, vec3(0.02))), clamp(t, 0.0, 1.0)));
-}
-
-// premultiplied; paper (transparent) blends normally
-vec4 paintMix(vec4 a, vec4 b, float t) {
-    float al = mix(a.a, b.a, t);
-    if (a.a < 0.002 || b.a < 0.002 || al < 0.0001) return mix(a, b, t);
-    float tw = t * b.a / al;
-    return vec4(pigmentMix(a.rgb / a.a, b.rgb / b.a, tw) * al, al);
-}
-void main() {
+""" + PIGMENT_LIB + """void main() {
     vec3 r = uPrev < 0 ? uPaint : texelFetch(uRes, ivec2(uPrev, 0), 0).rgb;
     vec4 acc = vec4(0.0);
     for (int j = -1; j <= 1; j++) {

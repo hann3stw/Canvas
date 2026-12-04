@@ -256,4 +256,6 @@
     <string name="param_color_pickup">Farbe aufnehmen</string>
     <string name="param_color_reload">Farbe nachladen</string>
     <string name="param_color_stretch">Farbe verziehen</string>
+    <string name="param_pigment_layering">Schichten wie Pigment mischen</string>
+    <string name="param_pigment_layering_desc">Buntstift, Wachsmalstift: eine neue Farbe mischt sich mit der Farbe darunter (Gelb über Blau wird grün).</string>
 </resources>

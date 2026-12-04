@@ -286,6 +286,9 @@ private fun MediumTab(b: Brush, set: (Brush) -> Unit) {
     Hint(R.string.param_paper_tooth_desc)
     PercentSlider(R.string.param_tooth_fineness, b.toothFineness, 0f, 1f) { set(b.copy(toothFineness = it)) }
     Hint(R.string.param_tooth_fineness_desc)
+    SwitchRow(R.string.param_pigment_layering, R.string.param_pigment_layering_desc, b.pigmentLayering) {
+        set(b.copy(pigmentLayering = it))
+    }
     Section(R.string.section_wet_media)
     PercentSlider(R.string.param_wet_edges, b.wetEdges, 0f, 1f) { set(b.copy(wetEdges = it)) }
     PercentSlider(R.string.param_granulation, b.granulation, 0f, 1f) { set(b.copy(granulation = it)) }

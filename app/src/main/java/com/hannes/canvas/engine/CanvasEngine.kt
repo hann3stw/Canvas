@@ -681,9 +681,10 @@ class CanvasEngine(
             }
             val ext = r + 3f
             val box = IRect()
+            val read = r * 1.15f + 3f // the smudge also reads a small neighbourhood (softening)
             box.union(floor(x - ext).toInt(), floor(y - ext).toInt(), ceil(x + ext).toInt(), ceil(y + ext).toInt())
             val dst = box.copy()
-            box.union(floor(x - dx - ext).toInt(), floor(y - dy - ext).toInt(), ceil(x - dx + ext).toInt(), ceil(y - dy + ext).toInt())
+            box.union(floor(x - dx - read).toInt(), floor(y - dy - read).toInt(), ceil(x - dx + read).toInt(), ceil(y - dy + read).toInt())
             box.clip(docWidth, docHeight)
             dst.clip(docWidth, docHeight)
             if (dst.isEmpty || box.isEmpty) continue
@@ -817,7 +818,10 @@ class CanvasEngine(
         val dyn = colorBuf != null && b.hasColorDynamics && wet
         bindTex(4, colorBuf?.texture ?: 0, prog, "uColorBuf")
         GLES30.glUniform1i(loc(prog, "uColorDyn"), if (dyn) 1 else 0)
-        GLES30.glUniform1i(loc(prog, "uMultiply"), if (wet && b.transparentPigment) 1 else 0)
+        GLES30.glUniform1i(
+            loc(prog, "uMultiply"),
+            if (!wet) 0 else if (b.transparentPigment) 1 else if (b.pigmentLayering) 2 else 0,
+        )
         GLES30.glUniform1f(loc(prog, "uWetEdges"), if (wet) b.wetEdges.coerceIn(0f, 1f) else 0f)
         GLES30.glUniform1f(loc(prog, "uEdgeRadius"), style.edgeRadius)
         GLES30.glUniform1f(loc(prog, "uGranulation"), if (wet) b.granulation.coerceIn(0f, 1f) * style.paper.tooth else 0f)

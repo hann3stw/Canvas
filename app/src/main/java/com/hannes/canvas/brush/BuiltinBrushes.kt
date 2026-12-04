@@ -46,6 +46,8 @@ object BuiltinBrushes {
         tiltSize = 2f, tiltOpacity = 0.45f, tiltRoundness = 0.7f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.4f, taperOpacity = 0.3f,
         paperTooth = 0.85f, toothFineness = 0.6f,
+        // Wax-based pigment: a second color glazes over the first and mixes (yellow over blue = green).
+        pigmentLayering = true,
     )
     /** Technical pen: even line, ink sits slightly ragged on the paper fibres. */
     val fineliner = Brush(
@@ -98,6 +100,8 @@ object BuiltinBrushes {
         pressureSize = 0.25f, pressureOpacity = 0.8f,
         tiltSize = 1.6f, tiltOpacity = 0.3f, tiltRoundness = 0.6f,
         paperTooth = 1f, toothFineness = 0.4f,
+        // Pastel pigment sits on top of the color underneath and mixes with it.
+        pigmentLayering = true,
     )
     /** Vine charcoal: dense dark core, dusty speckled edges, deep blacks with pressure. */
     val charcoal = Brush(
