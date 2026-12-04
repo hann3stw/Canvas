@@ -29,9 +29,12 @@ object BuiltinBrushes {
     val pencil = Brush(
         id = "pencil", builtinKey = "pencil",
         minSize = 1f, maxSize = 30f, defaultSize = 6f, defaultOpacity = 0.9f,
-        spacing = 0.06f, smoothing = 0.1f, hardness = 0.5f,
+        // Graphite builds up: going over the same spot again (hatching) darkens it,
+        // the paper tooth keeps it from ever going fully solid.
+        spacing = 0.06f, smoothing = 0.1f, hardness = 0.5f, flow = 0.11f, buildUp = true,
         rotationMode = RotationMode.PEN,
         pressureSize = 0.4f, pressureOpacity = 0.9f,
+        pressureOpacityCurve = listOf(0f, 0f, 0.25f, 0.144f, 0.5f, 0.379f, 0.75f, 0.668f, 1f, 1f),
         tiltSize = 5f, tiltOpacity = 0.5f, tiltRoundness = 0.5f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.5f, taperOpacity = 0.3f,
         paperTooth = 0.85f, toothFineness = 0.9f,
