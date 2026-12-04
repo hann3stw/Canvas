@@ -438,4 +438,19 @@
     <string name="bg_image_hint">Das Bild füllt die Leinwand auf einer eigenen, gesperrten Ebene</string>
     <string name="bg_image_pick">Bild auswählen</string>
     <string name="new_canvas_create">Erstellen</string>
+    <string name="timelapse">Zeitraffer</string>
+    <string name="timelapse_record">Aufnehmen</string>
+    <string name="timelapse_preparing">Video wird erstellt… %1$d %%</string>
+    <string name="timelapse_empty">Noch nichts aufgenommen. Jeder Strich wird ein Bild.</string>
+    <string name="timelapse_off_hint">Die Aufnahme ist für diese Zeichnung aus. Oben „Aufnehmen“ einschalten.</string>
+    <string name="timelapse_failed">Das Video konnte nicht erstellt werden.</string>
+    <string name="timelapse_length">Länge</string>
+    <string name="timelapse_full">Ganz</string>
+    <string name="timelapse_max">max. %1$d s</string>
+    <string name="timelapse_hold">Endbild halten (%1$d s)</string>
+    <string name="timelapse_info">%1$d Bilder aufgenommen · Video %2$s</string>
+    <string name="timelapse_saved">Zeitraffer unter Movies/Canvas gespeichert</string>
+    <string name="timelapse_save_failed">Das Video konnte nicht gespeichert werden</string>
+    <string name="timelapse_delete">Aufnahme löschen</string>
+    <string name="timelapse_delete_confirm">Die Zeitraffer-Aufnahme dieser Zeichnung löschen? Die Zeichnung selbst bleibt erhalten. Ist die Aufnahme an, beginnt eine neue mit dem aktuellen Bild.</string>
 </resources>

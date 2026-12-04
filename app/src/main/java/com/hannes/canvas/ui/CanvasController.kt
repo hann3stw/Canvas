@@ -90,6 +90,8 @@ interface CanvasBridge {
     /** Takes a save point (null: nothing to save right now); answered on the GL thread, also after release(). */
     fun captureSave(force: Boolean, onReady: (com.hannes.canvas.engine.EngineSave?) -> Unit)
     fun saveFailed()
+    /** Picture for the timelapse at [w] x [h], delivered on the GL thread (not while painting). */
+    fun captureFrame(w: Int, h: Int, onReady: (ByteArray?) -> Unit)
 }
 
 /**
@@ -535,6 +537,7 @@ class CanvasController(
         _layers.value = s
         refs.onCanvasChanged()
         session.onChanged()
+        timelapse.onCanvasChanged()
         val ids = s.layers.map { it.id }.toSet()
         if (_thumbnails.value.keys.any { it !in ids }) _thumbnails.value = _thumbnails.value.filterKeys { it in ids }
     }
@@ -638,6 +641,7 @@ class CanvasController(
         _canRedo.value = r
         refs.onCanvasChanged()
         session.onChanged()
+        timelapse.onCanvasChanged()
     }
 
     fun show(@StringRes res: Int, @StringRes argRes: Int? = null, arg: String? = null) {
@@ -789,4 +793,7 @@ class CanvasController(
     /** The drawings on disk and the one that is open. */
     val drawings = DrawingStore(context)
     val session = DrawingSession(this, drawings)
+
+    /** Timelapse recording and playback of the open drawing. */
+    val timelapse = TimelapseController(context, this)
 }

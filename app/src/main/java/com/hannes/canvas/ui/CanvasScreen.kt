@@ -111,6 +111,7 @@ fun CanvasScreen(
         SelectionBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         TransformBar(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         ColorDropOverlay(controller)
+        TimelapseScreen(controller)
         if (busy) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) {}, contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator()
@@ -221,6 +222,14 @@ private fun TopBar(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.export) + "…") },
                         onClick = { actionsOpen = false; onExport() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.timelapse) + "…") },
+                        onClick = {
+                            actionsOpen = false
+                            if (controller.tool.value == Tool.TRANSFORM) controller.doneTransform()
+                            controller.timelapse.openPlayer()
+                        },
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings)) },

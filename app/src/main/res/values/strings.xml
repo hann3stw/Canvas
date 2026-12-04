@@ -443,4 +443,19 @@
     <string name="bg_image_hint">The picture fills the canvas on its own locked layer</string>
     <string name="bg_image_pick">Choose a picture</string>
     <string name="new_canvas_create">Create</string>
+    <string name="timelapse">Timelapse</string>
+    <string name="timelapse_record">Record</string>
+    <string name="timelapse_preparing">Making the video… %1$d%%</string>
+    <string name="timelapse_empty">Nothing recorded yet. Every stroke becomes one frame.</string>
+    <string name="timelapse_off_hint">Recording is off for this drawing. Turn on “Record” at the top.</string>
+    <string name="timelapse_failed">The video could not be made.</string>
+    <string name="timelapse_length">Length</string>
+    <string name="timelapse_full">Full</string>
+    <string name="timelapse_max">max. %1$d s</string>
+    <string name="timelapse_hold">Hold final picture (%1$d s)</string>
+    <string name="timelapse_info">%1$d frames recorded · video %2$s</string>
+    <string name="timelapse_saved">Timelapse saved to Movies/Canvas</string>
+    <string name="timelapse_save_failed">The video could not be saved</string>
+    <string name="timelapse_delete">Delete recording</string>
+    <string name="timelapse_delete_confirm">Delete the timelapse recording of this drawing? The drawing itself stays. If recording is on, a new recording starts from the current picture.</string>
 </resources>

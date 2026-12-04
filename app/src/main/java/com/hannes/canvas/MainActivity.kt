@@ -226,7 +226,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         // the app may be closed in the background: save now
-        if (canvasView != null) (application as CanvasApp).controller.session.save(null)
+        if (canvasView != null) {
+            val c = (application as CanvasApp).controller
+            c.session.save(null)
+            c.timelapse.pause()
+        }
         super.onStop()
     }
 

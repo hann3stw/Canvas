@@ -31,6 +31,8 @@ data class DrawingMeta(
     val paper: String? = null,
     val currentIndex: Int = 0,
     val layers: List<LayerMeta> = emptyList(),
+    /** Record a timelapse while painting. */
+    val timelapse: Boolean = true,
 )
 
 @Serializable

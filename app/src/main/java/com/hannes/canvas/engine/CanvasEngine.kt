@@ -521,20 +521,51 @@ class CanvasEngine(
         val th = (docHeight * f).toInt().coerceAtLeast(1)
         val mid = snapMid?.takeIf { it.width == tw * 2 } ?: RenderTarget(tw * 2, th * 2).also { snapMid?.release(); snapMid = it }
         val small = snapSmall?.takeIf { it.width == tw } ?: RenderTarget(tw, th).also { snapSmall?.release(); snapSmall = it }
+        val buf = ByteBuffer.allocateDirect(tw * th * 4).order(ByteOrder.nativeOrder())
+        readCompositeInto(mid, small, buf)
+        val bmp = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(buf)
+        return bmp
+    }
+
+    /** Scales the composite down into [small] (via [mid], twice its size) and reads it into [buf]. */
+    private fun readCompositeInto(mid: RenderTarget, small: RenderTarget, buf: ByteBuffer) {
         GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, compA.fbo)
         GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, mid.fbo)
         GLES30.glBlitFramebuffer(0, 0, docWidth, docHeight, 0, 0, mid.width, mid.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
         GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, mid.fbo)
         GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, small.fbo)
-        GLES30.glBlitFramebuffer(0, 0, mid.width, mid.height, 0, 0, tw, th, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
-        val buf = ByteBuffer.allocateDirect(tw * th * 4).order(ByteOrder.nativeOrder())
+        GLES30.glBlitFramebuffer(0, 0, mid.width, mid.height, 0, 0, small.width, small.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        buf.position(0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.fbo)
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-        GLES30.glReadPixels(0, 0, tw, th, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        GLES30.glReadPixels(0, 0, small.width, small.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
         buf.position(0)
-        val bmp = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888)
-        bmp.copyPixelsFromBuffer(buf)
-        return bmp
+    }
+
+    private var frameMid: RenderTarget? = null
+    private var frameSmall: RenderTarget? = null
+    private var frameBuf: ByteBuffer? = null
+
+    /**
+     * The whole picture at exactly [w] x [h] (premultiplied RGBA, top row first) for the
+     * timelapse; null while painting or transforming.
+     */
+    fun captureFrame(w: Int, h: Int): ByteArray? {
+        if (document == null || strokeActive || transform != null) return null
+        val small = frameSmall?.takeIf { it.width == w && it.height == h }
+            ?: RenderTarget(w, h).also { frameSmall?.release(); frameSmall = it }
+        // a middle step at twice the size keeps the downscale smooth (never larger than the drawing)
+        val mw = minOf(w * 2, maxOf(w, docWidth))
+        val mh = minOf(h * 2, maxOf(h, docHeight))
+        val mid = frameMid?.takeIf { it.width == mw && it.height == mh }
+            ?: RenderTarget(mw, mh).also { frameMid?.release(); frameMid = it }
+        val buf = frameBuf?.takeIf { it.capacity() == w * h * 4 }
+            ?: ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder()).also { frameBuf = it }
+        readCompositeInto(mid, small, buf)
+        val out = ByteArray(w * h * 4)
+        buf.get(out)
+        return out
     }
 
     /**

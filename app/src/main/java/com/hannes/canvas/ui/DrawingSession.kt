@@ -49,12 +49,21 @@ class DrawingSession(private val host: CanvasController, val store: DrawingStore
         forceNext = false
         host.loadPaper(PaperType.of(m.paper))
         host.refs.openStore(store.refsDir(m.id))
+        host.timelapse.open(store.dir(m.id), m)
+    }
+
+    /** Turns the timelapse recording of the open drawing on or off. */
+    fun setTimelapse(enabled: Boolean) {
+        val m = meta ?: return
+        meta = m.copy(timelapse = enabled)
+        onChanged(force = true)
     }
 
     fun closed() {
         main.removeCallbacks(autosave)
         meta = null
         host.refs.openStore(null)
+        host.timelapse.close()
     }
 
     /** Something changed; [force] also saves when the picture itself did not change (e.g. the paper). */

@@ -829,6 +829,7 @@ class CanvasView(
 
     override fun onDocumentReady(width: Int, height: Int) {
         controller.refs.onCanvasReady()
+        controller.timelapse.onCanvasReady()
         requestRedraw()
     }
 
@@ -928,6 +929,19 @@ class CanvasView(
 
     override fun saveFailed() {
         renderer?.execute { engine.runGl { saveFailed() } }
+    }
+
+    override fun captureFrame(w: Int, h: Int, onReady: (ByteArray?) -> Unit) {
+        val r = renderer
+        if (r == null) {
+            onReady(null)
+            return
+        }
+        r.execute {
+            var frame: ByteArray? = null
+            engine.runGl { frame = captureFrame(w, h) }
+            onReady(frame)
+        }
     }
 
 
