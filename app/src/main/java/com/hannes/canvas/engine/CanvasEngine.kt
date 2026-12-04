@@ -833,6 +833,7 @@ class CanvasEngine(
         GLES30.glUniform1f(loc(prog, "uCloudScale"), PaperType.CLOUDS_SCALE * 256f)
         GLES30.glUniform2f(loc(prog, "uNoiseOffset"), style.noiseX, style.noiseY)
         GLES30.glUniform1f(loc(prog, "uToothFine"), b.toothFineness.coerceIn(0f, 1f))
+        GLES30.glUniform1f(loc(prog, "uBurnish"), if (b.pigmentLayering) 1f else 0f)
         bindTex(7, textureFor(PaperType.FINE, repeat = true), prog, "uFine")
         GLES30.glUniform1f(loc(prog, "uFineScale"), PaperType.FINE_SIZE.toFloat())
     }

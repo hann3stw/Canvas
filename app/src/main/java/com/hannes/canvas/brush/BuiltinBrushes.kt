@@ -39,11 +39,14 @@ object BuiltinBrushes {
     /** Wax colored pencil: saturated, grainy on the paper, layers build up color. */
     val coloredPencil = Brush(
         id = "colored_pencil", builtinKey = "colored_pencil",
-        minSize = 1f, maxSize = 40f, defaultSize = 8f, defaultOpacity = 0.95f,
-        spacing = 0.06f, smoothing = 0.1f, hardness = 0.45f,
+        minSize = 1f, maxSize = 40f, defaultSize = 8f,
+        // Pigment builds up: going over the same spot again (hatching, scribbling) darkens it,
+        // and heavy pressure presses the wax into the paper tooth until it covers.
+        spacing = 0.06f, smoothing = 0.1f, hardness = 0.55f, flow = 0.22f, buildUp = true,
         rotationMode = RotationMode.PEN,
-        pressureSize = 0.35f, pressureOpacity = 0.85f,
-        tiltSize = 2f, tiltOpacity = 0.45f, tiltRoundness = 0.7f,
+        pressureSize = 0.3f, pressureOpacity = 1f,
+        pressureOpacityCurve = listOf(0f, 0f, 0.25f, 0.144f, 0.5f, 0.379f, 0.75f, 0.668f, 1f, 1f),
+        tiltSize = 2f, tiltOpacity = 0.25f, tiltRoundness = 0.7f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.4f, taperOpacity = 0.3f,
         paperTooth = 0.85f, toothFineness = 0.6f,
         // Wax-based pigment: a second color glazes over the first and mixes (yellow over blue = green).

@@ -58,6 +58,7 @@ uniform float uEdgeRadius; // document px
 uniform float uGranulation;
 uniform float uTooth;      // dry media catch on the paper peaks
 uniform float uToothFine;  // 0 paper structure .. 1 pixel-fine pigment grain
+uniform float uBurnish;    // waxy pigment: heavy layers fill the paper tooth completely
 uniform sampler2D uFine;
 uniform float uFineScale;  // document px per fine-grain tile
 uniform float uPigmentVar;
@@ -113,7 +114,9 @@ float strokeAlpha(vec2 doc) {
         float depth = a * (2.6 - 1.4 * uTooth);
         float soft = 0.12 - 0.06 * uToothFine;
         float m = smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp);
-        a *= mix(1.0, m * (0.6 + 0.5 * hp), uTooth);
+        float dry = m * (0.6 + 0.5 * hp);
+        dry = mix(dry, 1.0, 0.85 * uBurnish * smoothstep(0.55, 0.95, a));
+        a *= mix(1.0, dry, uTooth);
     }
     if (uPigmentVar > 0.0) {
         float n2 = texture(uClouds, (doc * 0.7 + uNoiseOffset.yx) / uCloudScale).r;

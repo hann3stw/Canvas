@@ -142,6 +142,7 @@ object BrushPreview {
                 val soft = 0.12f - 0.06f * fineW
                 val m = smoothstep(1f - depth - soft, 1f - depth + soft, hp)
                 var dry = m * (0.6f + 0.5f * hp)
+                if (b.pigmentLayering) dry += (1f - dry) * 0.85f * smoothstep(0.55f, 0.95f, a)
                 if (b.colorPickup > 0f) dry = m * min(1f, a * 3f) / max(a, 0.001f)
                 a *= 1f + (dry - 1f) * tooth
             }
