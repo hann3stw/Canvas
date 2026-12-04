@@ -146,6 +146,12 @@ data class Brush(
     val wetCharge: Float = 0f,
     val wetPull: Float = 0f,
     val wetJitter: Float = 0f,
+
+    // Color mixing (opaque paint): the brush carries a reservoir of color
+    /** How much of the color under the brush is picked up and dragged along (0..1, per brush width). */
+    val colorPickup: Float = 0f,
+    /** How quickly the brush refills with the fresh paint color (0..1, per brush width). */
+    val colorReload: Float = 0.3f,
 ) {
     @get:StringRes
     val nameRes: Int?
@@ -160,7 +166,7 @@ data class Brush(
             strokeJitterLightness > 0f || strokeJitterDarkness > 0f || pressureHue > 0f ||
             pressureSaturation > 0f || pressureBrightness > 0f || pressureSecondary > 0f ||
             tiltHue > 0f || tiltSaturation > 0f || tiltBrightness > 0f || tiltSecondary > 0f ||
-            wetDilution > 0f
+            wetDilution > 0f || colorPickup > 0f
 
     companion object {
         const val SHAPE_ROUND = "round"

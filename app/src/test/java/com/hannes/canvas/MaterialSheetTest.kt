@@ -78,19 +78,55 @@ class MaterialSheetTest {
         val mul = b.transparentPigment
         // 1: S-curve with pressure swell
         apply(layer, BrushPreview.coverage(b, w / 2, h, size, paper, seed = 11).let { pad(it, w / 2, h) }, c1, op, mul)
-        // 2: light pressure line, 3: heavy line crossing it in a second color (wet paint picks up the first)
+        // 2: light pressure line, 3: heavy line crossing it in a second color (paint picks up the first)
         apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.2f, w * 0.95f, h * 0.35f, 0.15f, 0.35f), 22), c1, op, mul)
-        val wet = (b.wetDilution * (1f + 0.5f * b.wetPull)).coerceIn(0f, 1f)
         val x0 = w * 0.6f; val y0 = h * 0.85f; val x1 = w * 0.85f; val y1 = h * 0.15f
-        val len = kotlin.math.hypot(x1 - x0, y1 - y0)
-        val pull = b.wetPull * 1.5f * size * 0.5f
-        apply(
-            layer, BrushPreview.coverage(b, w, h, size, paper, line(x0, y0, x1, y1, 0.5f, 1f), 33), c2, op, mul,
-            pickup = wet, offX = ((x1 - x0) / len * pull).toInt(), offY = ((y1 - y0) / len * pull).toInt(),
-        )
+        val cov3 = BrushPreview.coverage(b, w, h, size, paper, line(x0, y0, x1, y1, 0.5f, 1f), 33)
+        if (b.colorPickup > 0f) paintMixed(layer, cov3, b, c2, op, x0, y0, x1, y1, size * 0.4f)
+        else apply(layer, cov3, c2, op, mul)
         // 4: tilted pen (side shading)
         apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.7f, w * 0.97f, h * 0.62f, 0.4f, 0.7f, tilt = 1.25f), 44), c1, op, mul)
         return layer
+    }
+
+    /** CPU version of the paint reservoir (Shaders.MIX_FS) along a straight stroke. */
+    private fun paintMixed(
+        layer: FloatArray, alpha: FloatArray, b: Brush, color: Int, opacity: Float,
+        x0: Float, y0: Float, x1: Float, y1: Float, r: Float,
+    ) {
+        val paint = floatArrayOf(((color shr 16) and 0xFF) / 255f, ((color shr 8) and 0xFF) / 255f, (color and 0xFF) / 255f)
+        val len = kotlin.math.hypot(x1 - x0, y1 - y0)
+        val dx = (x1 - x0) / len; val dy = (y1 - y0) / len
+        val steps = len.toInt() + 1
+        val res = Array(steps) { FloatArray(3) }
+        val cur = paint.copyOf()
+        val pick = 1f - Math.pow((1f - b.colorPickup * 0.9f).toDouble(), 1.0 / r).toFloat()
+        val reload = 1f - Math.pow((1f - b.colorReload * 0.9f).toDouble(), 1.0 / r).toFloat()
+        for (st in 0 until steps) {
+            val sx = x0 + dx * (st + r * 0.5f); val sy = y0 + dy * (st + r * 0.5f)
+            var ar = 0f; var ag = 0f; var ab = 0f; var aa = 0f
+            for (j in -1..1) for (i in -1..1) {
+                val px = (sx + i * r * 0.27f).toInt().coerceIn(0, w - 1)
+                val py = (sy + j * r * 0.27f).toInt().coerceIn(0, h - 1)
+                val o = (py * w + px) * 4
+                ar += layer[o]; ag += layer[o + 1]; ab += layer[o + 2]; aa += layer[o + 3]
+            }
+            ar /= 9; ag /= 9; ab /= 9; aa /= 9
+            if (aa > 0.002f) {
+                val t = pick * aa
+                cur[0] += (ar / aa - cur[0]) * t; cur[1] += (ag / aa - cur[1]) * t; cur[2] += (ab / aa - cur[2]) * t
+            }
+            for (c in 0..2) cur[c] += (paint[c] - cur[c]) * reload
+            res[st] = cur.copyOf()
+        }
+        for (i in alpha.indices) {
+            val k = (alpha[i] * opacity).coerceIn(0f, 1f)
+            if (k <= 0f) continue
+            val t = (((i % w) - x0) * dx + ((i / w) - y0) * dy).toInt().coerceIn(0, steps - 1)
+            val o = i * 4
+            for (c in 0..2) layer[o + c] = res[t][c] * k + layer[o + c] * (1 - k)
+            layer[o + 3] = k + layer[o + 3] - k * layer[o + 3]
+        }
     }
 
     private fun pad(a: FloatArray, aw: Int, ah: Int): FloatArray {

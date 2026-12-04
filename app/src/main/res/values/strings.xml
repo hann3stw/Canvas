@@ -256,4 +256,8 @@
     <string name="brush_oil">Oil paint</string>
     <string name="param_tooth_fineness">Grain fineness</string>
     <string name="param_tooth_fineness_desc">Low: the pigment follows the paper structure. High: fine, pixel-sized grain like graphite or charcoal dust.</string>
+    <string name="section_color_mixing">Color mixing (opaque paint)</string>
+    <string name="color_mixing_hint">The brush picks up the color underneath, drags it along and refills with fresh paint, like gouache or oil.</string>
+    <string name="param_color_pickup">Pick up color</string>
+    <string name="param_color_reload">Refill paint</string>
 </resources>

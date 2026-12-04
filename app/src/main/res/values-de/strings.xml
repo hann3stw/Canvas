@@ -251,4 +251,8 @@
     <string name="brush_oil">Ölfarbe</string>
     <string name="param_tooth_fineness">Feinheit des Korns</string>
     <string name="param_tooth_fineness_desc">Niedrig: das Pigment folgt der Papierstruktur. Hoch: feines, pixelgroßes Korn wie Graphit oder Kohlestaub.</string>
+    <string name="section_color_mixing">Farben mischen (deckend)</string>
+    <string name="color_mixing_hint">Der Pinsel nimmt die Farbe darunter auf, zieht sie mit und füllt sich mit frischer Farbe nach – wie Gouache oder Öl.</string>
+    <string name="param_color_pickup">Farbe aufnehmen</string>
+    <string name="param_color_reload">Farbe nachladen</string>
 </resources>

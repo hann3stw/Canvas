@@ -110,25 +110,30 @@ object BuiltinBrushes {
         tiltSize = 1.8f, tiltOpacity = 0.35f, tiltRoundness = 0.6f,
         paperTooth = 1f, toothFineness = 0.6f,
     )
-    /** Gouache: opaque, matte paint that mixes into wet color underneath, dry-brush at light pressure. */
+    /**
+     * Gouache: opaque, matte paint with dry, fibrous edges; light pressure drags a dry-brush
+     * stipple. The brush picks up the wet color underneath, drags it along and refills with
+     * fresh paint, so repeated strokes cover more and more.
+     */
     val gouache = Brush(
         id = "gouache", builtinKey = "gouache",
-        minSize = 4f, maxSize = 300f, defaultSize = 45f,
-        spacing = 0.04f, smoothing = 0.2f, hardness = 0.8f,
-        pressureSize = 0.5f, pressureOpacity = 0.15f,
-        taperEnd = 0.04f, taperSize = 0.4f,
-        paperTooth = 0.3f, toothFineness = 0.35f,
-        wetDilution = 0.2f, wetPull = 0.5f,
+        minSize = 4f, maxSize = 300f, defaultSize = 40f,
+        spacing = 0.04f, smoothing = 0.2f, hardness = 0.45f,
+        pressureSize = 0.4f, pressureOpacity = 0.6f,
+        taperStart = 0.02f, taperEnd = 0.04f, taperSize = 0.3f, taperOpacity = 0.6f,
+        paperTooth = 0.9f, toothFineness = 0.75f,
+        colorPickup = 0.22f, colorReload = 0.35f,
     )
-    /** Oil paint: bristle marks that drag and blend the color underneath, runs dry over long strokes. */
+    /** Thick oil paint: bristle marks, strong mixing with the paint underneath, which shows in the bristle grooves. */
     val oil = Brush(
         id = "oil", builtinKey = "oil",
-        minSize = 6f, maxSize = 300f, defaultSize = 55f,
+        minSize = 6f, maxSize = 300f, defaultSize = 50f,
         spacing = 0.03f, smoothing = 0.2f,
         shape = "tex:bristle", rotationMode = RotationMode.DIRECTION, densityBoost = 2.2f,
-        pressureSize = 0.4f, pressureOpacity = 0.1f,
-        paperTooth = 0.35f, toothFineness = 0.15f,
-        wetDilution = 0.25f, wetPull = 1f, wetCharge = 0.9f,
+        pressureSize = 0.4f, pressureOpacity = 0.5f,
+        taperStart = 0.02f, taperEnd = 0.04f, taperSize = 0.2f, taperOpacity = 0.5f,
+        paperTooth = 0.6f, toothFineness = 0.5f,
+        colorPickup = 0.5f, colorReload = 0.15f,
     )
     val softEraser = Brush(
         id = "eraser_soft", builtinKey = "eraser_soft",

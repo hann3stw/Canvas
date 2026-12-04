@@ -22,8 +22,8 @@ Procreate-style drawing app for Android (optimized for Samsung Galaxy Tab S8 + S
       shape/grain, dynamics, pressure curves, taper, color jitter and wet mix (Procreate's bundled textures are approximated)
 - [x] Realistic materials – paper choice (smooth, drawing, watercolor, canvas) with paper tooth for dry media,
       wet edges / granulation / pigment variation / transparent glazing for wet media, tilt shading, smudge tool
-- [x] Pigment grain – pixel-fine graphite / charcoal grain, colored pencil, gouache and oil paint that pick up and
-      drag the color underneath
+- [x] Pigment grain – pixel-fine graphite / charcoal grain, colored pencil; opaque gouache and oil paint with a paint
+      reservoir that picks up, drags and mixes the color underneath
 - [ ] Phase 3 – layers
 - [ ] Phase 4 – color picker, selection, transform, fill
 - [ ] Phase 5 – reference images

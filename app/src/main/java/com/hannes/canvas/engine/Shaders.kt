@@ -44,6 +44,7 @@ uniform float uTooth;      // dry media catch on the paper peaks
 uniform float uToothFine;  // 0 paper structure .. 1 pixel-fine pigment grain
 uniform sampler2D uFine;
 uniform float uFineScale;  // document px per fine-grain tile
+uniform float uSolidPaint; // opaque paint: where the tooth catches, the paint covers fully (dry brush)
 uniform float uPigmentVar;
 uniform sampler2D uPaper;
 uniform float uPaperScale; // document px per paper tile
@@ -93,7 +94,9 @@ float strokeAlpha(vec2 doc) {
         float depth = a * (2.6 - 1.4 * uTooth);
         float soft = 0.12 - 0.06 * uToothFine;
         float m = smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp);
-        a *= mix(1.0, m * (0.6 + 0.5 * hp), uTooth);
+        float dry = m * (0.6 + 0.5 * hp);
+        if (uSolidPaint > 0.0) dry = mix(dry, m * min(1.0, a * 3.0) / max(a, 0.001), uSolidPaint);
+        a *= mix(1.0, dry, uTooth);
     }
     if (uPigmentVar > 0.0) {
         float n2 = texture(uClouds, (doc * 0.7 + uNoiseOffset.yx) / uCloudScale).r;
@@ -224,8 +227,13 @@ layout(location = 1) in vec4 aDab;   // x, y, radius, alpha
 layout(location = 2) in float aAngle;
 layout(location = 3) in vec4 aColor; // r, g, b, wetness
 layout(location = 4) in float aRound; // per-dab roundness factor (pen tilt)
+const int RES_SIZE = 256;
 uniform mat4 uMvp;
 uniform float uRoundness;
+uniform int uMixMode;     // 1: dab color comes from the paint reservoir (color mixing brushes)
+uniform int uMixBase;     // reservoir texel of the first instance
+uniform sampler2D uRes0;  // reservoir texels with even index
+uniform sampler2D uRes1;  // reservoir texels with odd index
 out vec2 vLocal;
 out vec2 vDocPos;
 out vec2 vCenter;
@@ -247,6 +255,11 @@ void main() {
     vAlpha = aDab.w;
     vRadius = min(radii.x, radii.y);
     vColor = aColor;
+    if (uMixMode == 1) {
+        int idx = (uMixBase + gl_InstanceID) % RES_SIZE;
+        vec3 rc = idx % 2 == 0 ? texelFetch(uRes0, ivec2(idx, 0), 0).rgb : texelFetch(uRes1, ivec2(idx, 0), 0).rgb;
+        vColor = vec4(rc, 0.0);
+    }
     gl_Position = uMvp * vec4(vDocPos, 0.0, 1.0);
 }
 """
@@ -273,6 +286,7 @@ uniform float uBoost;      // saturation of shape x grain (dense Procreate spaci
 uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color, 3 smudge
 uniform vec2 uDelta;    // smudge: offset to the previous dab (document px)
 uniform vec2 uPull;     // wet mix: pick up paint from behind the dab (stroke direction, in radii)
+uniform float uStreak;  // color mixing: the color underneath shows in the bristle grooves / soft edge
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
@@ -290,6 +304,7 @@ void main() {
         if (abs(vLocal.x) >= 1.0 || abs(vLocal.y) >= 1.0) discard;
         f = texture(uShape, vLocal * 0.5 + 0.5).r;
     }
+    float shapeRaw = f;
     if (uGrainMode != 0) {
         vec2 gp = uGrainMode == 1 ? vDocPos : (vDocPos - vCenter);
         gp = vec2(gp.x * uGrainRot.x + gp.y * uGrainRot.y, -gp.x * uGrainRot.y + gp.y * uGrainRot.x) + uGrainOffset;
@@ -316,8 +331,48 @@ void main() {
             vec4 l = texture(uLayer, (vDocPos - uPull * vRadius) / uDocSize);
             if (l.a > 0.002) col = mix(col, l.rgb / l.a, vColor.a * l.a);
         }
+        if (uStreak > 0.0) {
+            vec4 l = texture(uLayer, vDocPos / uDocSize);
+            if (l.a > 0.002) col = mix(col, l.rgb / l.a, clamp(uStreak * (1.0 - shapeRaw) * l.a, 0.0, 1.0));
+        }
         o = vec4(col * c, c);
     }
+}
+"""
+
+    /**
+     * Paint reservoir of color mixing brushes, one texel per dab: the brush picks up the
+     * color at the leading edge of the dab (layer + the stroke so far) and is refilled
+     * with fresh paint. Rendered one texel at a time, reading the previous texel.
+     */
+    const val MIX_FS = """#version 300 es
+precision highp float;
+in vec2 vDoc;
+uniform sampler2D uLayerSrc;
+uniform sampler2D uRes;
+uniform int uPrev;        // previous reservoir texel, -1 = fresh paint
+uniform vec3 uPaint;      // straight paint color
+uniform vec2 uSample;     // document px
+uniform float uSampleR;
+uniform float uPick;
+uniform float uReload;
+out vec4 o;
+""" + STROKE_LIB + """
+void main() {
+    vec3 r = uPrev < 0 ? uPaint : texelFetch(uRes, ivec2(uPrev, 0), 0).rgb;
+    vec4 acc = vec4(0.0);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 p = uSample + vec2(float(i), float(j)) * uSampleR * 0.6;
+            vec4 c = texture(uLayerSrc, p / uDocSize);
+            if (uStrokeMode != 0) c = applyStroke(c, p);
+            acc += c;
+        }
+    }
+    acc /= 9.0;
+    if (acc.a > 0.002) r = mix(r, acc.rgb / acc.a, clamp(uPick * acc.a, 0.0, 1.0));
+    r = mix(r, uPaint, clamp(uReload, 0.0, 1.0));
+    o = vec4(r, 1.0);
 }
 """
 }
