@@ -195,6 +195,22 @@ class ProcreateImporter(private val decoder: PngDecoder) {
         val flow = a.num("dynamicsGlazedFlow", 1f).coerceIn(0.01f, 1f)
         val buildUp = flow < 0.99f
 
+        // Rendering mode. The "blending" modes (recursive mixing) mix the brush color with the
+        // paint already on the canvas, like wet paint; they become our color mixing paint path.
+        // Uniform blending (modulated transfer) mixes more, intense blending keeps more of its color.
+        // Glaze modes stay plain strokes.
+        val blending = a.bool("renderingRecursiveMixing")
+        val uniform = a.bool("renderingModulatedTransfer")
+        val pull = a.num("dynamicsWetAccumulation", 0.5f).coerceIn(0f, 1f)
+        val charge = a.num("dynamicsLoad", 0f).coerceIn(0f, 1f)
+        val pickup = if (!blending) 0f else ((0.12f + 0.2f * pull) * if (uniform) 1f else 0.75f).coerceIn(0f, 1f)
+        val stretch = if (!blending) 0.3f else (0.2f + 0.4f * pull).coerceIn(0f, 1f)
+        val reload = when {
+            !blending -> 0.3f
+            dilution > 0f -> (0.15f + 0.45f * charge).coerceIn(0f, 1f)
+            else -> 0.35f
+        }
+
         return Brush(
             id = "u_" + UUID.randomUUID().toString().take(8),
             name = name,
@@ -255,6 +271,10 @@ class ProcreateImporter(private val decoder: PngDecoder) {
             wetCharge = if (dilution > 0f) a.num("dynamicsLoad", 0f).coerceIn(0f, 1f) else 0f,
             wetPull = if (dilution > 0f) a.num("dynamicsWetAccumulation", 0f).coerceIn(0f, 1f) else 0f,
             wetJitter = if (dilution > 0f) a.num("dynamicsWetnessJitter", 0f).coerceIn(0f, 1f) else 0f,
+            wetEdges = a.num("wetEdgesAmount", 0f).coerceIn(0f, 1f),
+            colorPickup = pickup,
+            colorReload = reload,
+            colorStretch = stretch,
         )
     }
 
