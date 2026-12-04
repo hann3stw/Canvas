@@ -118,22 +118,22 @@ object BuiltinBrushes {
     val gouache = Brush(
         id = "gouache", builtinKey = "gouache",
         minSize = 4f, maxSize = 300f, defaultSize = 40f,
-        spacing = 0.04f, smoothing = 0.2f, hardness = 0.45f,
+        spacing = 0.06f, smoothing = 0.2f, hardness = 0.7f,
         pressureSize = 0.4f, pressureOpacity = 0.6f,
         taperStart = 0.02f, taperEnd = 0.04f, taperSize = 0.3f, taperOpacity = 0.6f,
         paperTooth = 0.9f, toothFineness = 0.75f,
-        colorPickup = 0.22f, colorReload = 0.35f,
+        colorPickup = 0.2f, colorReload = 0.3f, colorStretch = 0.3f,
     )
     /** Thick oil paint: bristle marks, strong mixing with the paint underneath, which shows in the bristle grooves. */
     val oil = Brush(
         id = "oil", builtinKey = "oil",
         minSize = 6f, maxSize = 300f, defaultSize = 50f,
-        spacing = 0.03f, smoothing = 0.2f,
+        spacing = 0.05f, smoothing = 0.2f,
         shape = "tex:bristle", rotationMode = RotationMode.DIRECTION, densityBoost = 2.2f,
         pressureSize = 0.4f, pressureOpacity = 0.5f,
         taperStart = 0.02f, taperEnd = 0.04f, taperSize = 0.2f, taperOpacity = 0.5f,
         paperTooth = 0.6f, toothFineness = 0.5f,
-        colorPickup = 0.5f, colorReload = 0.15f,
+        colorPickup = 0.3f, colorReload = 0.15f, colorStretch = 0.5f,
     )
     val softEraser = Brush(
         id = "eraser_soft", builtinKey = "eraser_soft",

@@ -152,6 +152,8 @@ data class Brush(
     val colorPickup: Float = 0f,
     /** How quickly the brush refills with the fresh paint color (0..1, per brush width). */
     val colorReload: Float = 0.3f,
+    /** How much of the paint underneath is dragged along and blended in, softening its edges (0..1). */
+    val colorStretch: Float = 0.3f,
 ) {
     @get:StringRes
     val nameRes: Int?

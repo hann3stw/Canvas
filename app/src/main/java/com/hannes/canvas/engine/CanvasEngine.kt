@@ -38,6 +38,11 @@ data class StrokeStyle(
     val noiseX: Float = 0f,
     val noiseY: Float = 0f,
 ) {
+    /** Color mixing paint: every dab goes straight onto the layer and mixes with what is there. */
+    val paint: Boolean get() = !erase && !smudge && brush.colorPickup > 0f
+    /** Dabs are applied to the layer one by one (smudge, color mixing) instead of via the stroke buffer. */
+    val direct: Boolean get() = smudge || paint
+
     /** Neighbourhood radius for wet edges, 0 if the brush has none. */
     val edgeRadius: Float get() = if (brush.wetEdges > 0f && !erase && !smudge) (sizePx * 0.16f).coerceIn(2f, 36f) else 0f
 }
@@ -298,7 +303,7 @@ class CanvasEngine(
         val style = strokeStyle
         val p = latestPrediction
         // (no prediction for color mixing: the predicted tip would flash in the unmixed paint color)
-        if (withPrediction && strokeActive && style != null && !style.smudge && style.brush.colorPickup <= 0f &&
+        if (withPrediction && strokeActive && style != null && !style.direct &&
             p != null && p.count > 0
         ) {
             pred.bind()
@@ -343,11 +348,11 @@ class CanvasEngine(
             mixIndex = -1
             strokeStyle = seg.style
             strokeBounds.setEmpty()
-            if (strokeActive && seg.style.smudge) beginSmudge()
+            if (strokeActive && seg.style.direct) beginSmudge()
         }
         if (!strokeActive) return
         val style = strokeStyle ?: return
-        val replace = if (style.smudge) null else seg.replace
+        val replace = if (style.direct) null else seg.replace
         if (replace != null) {
             // End taper: redraw the whole stroke with the tapered dabs.
             val old = strokeBounds.copy()
@@ -368,28 +373,15 @@ class CanvasEngine(
 
     private fun drawStrokeDabs(d: DabBuffer, style: StrokeStyle, dirty: IRect) {
         if (d.count == 0) return
-        if (style.smudge) {
+        if (style.direct) {
             smudgeDabs(d, style, dirty)
             return
         }
         stroke.bind()
         drawDabs(d, docProj, MODE_COVERAGE, style)
         if (style.brush.hasColorDynamics && !style.erase) {
-            if (style.brush.colorPickup > 0f) {
-                // reservoir first (one texel per dab), then the dabs in the reservoir colors
-                colorTarget()
-                var first = 0
-                while (first < d.count) {
-                    val n = minOf(MIX_CHUNK, d.count - first)
-                    val base = mixDabs(d, first, n, style)
-                    colorTarget().bind()
-                    drawDabs(d, docProj, MODE_DAB_COLOR, style, first, n, base)
-                    first += n
-                }
-            } else {
-                colorTarget().bind()
-                drawDabs(d, docProj, MODE_DAB_COLOR, style)
-            }
+            colorTarget().bind()
+            drawDabs(d, docProj, MODE_DAB_COLOR, style)
         }
         dabBounds(d, dirtyTmp)
         inflate(dirtyTmp, style.edgeRadius)
@@ -451,65 +443,46 @@ class CanvasEngine(
     }.also { mixRes = it }
 
     /**
-     * Updates the paint reservoir for dabs [first] until first + [count]: each dab picks up the
-     * color at its leading edge and refills with fresh paint, at rates per brush width traveled.
-     * Returns the reservoir texel of the first dab.
+     * Updates the paint reservoir for one dab: it picks up the color at the leading edge of
+     * the dab and refills with fresh paint, at rates per brush radius traveled ([travel]).
+     * Returns the reservoir texel of the dab.
      */
-    private fun mixDabs(d: DabBuffer, first: Int, count: Int, style: StrokeStyle): Int {
+    private fun mixDab(style: StrokeStyle, layerTex: Int, x: Float, y: Float, r: Float, dirX: Float, dirY: Float, travel: Float): Int {
         val res = mixTargets()
         val b = style.brush
-        val layerTex = document?.current?.target?.texture ?: 0
+        val pick = b.colorPickup.coerceIn(0f, 1f) * 0.9f
+        val reload = b.colorReload.coerceIn(0f, 1f) * 0.9f
+        val prev = mixIndex
+        val idx = (prev + 1).mod(MIX_RES_SIZE)
+        val pk = if (prev < 0) pick * 0.25f else 1f - (1f - pick).pow(travel)
+        val rl = if (prev < 0) 0f else 1f - (1f - reload).pow(travel)
         GLES30.glUseProgram(progMix)
         GLES30.glDisable(GLES30.GL_BLEND)
-        setStrokeUniforms(progMix, style, alphaLock = false, usePred = false)
+        res[idx % 2].bind()
         bindTex(0, layerTex, progMix, "uLayerSrc")
+        bindTex(1, res[(idx + 1) % 2].texture, progMix, "uRes")
         GLES30.glUniform3f(
             loc(progMix, "uPaint"),
             Color.red(style.color) / 255f, Color.green(style.color) / 255f, Color.blue(style.color) / 255f,
         )
-        val pick = b.colorPickup.coerceIn(0f, 1f)
-        val reload = b.colorReload.coerceIn(0f, 1f)
-        val a = d.data
-        var base = -1
-        for (k in first until first + count) {
-            val o = k * DabBuffer.STRIDE
-            val x = a[o]; val y = a[o + 1]; val r = a[o + 2].coerceAtLeast(1f)
-            val prev = mixIndex
-            val idx = (prev + 1).mod(MIX_RES_SIZE)
-            if (base < 0) base = idx
-            var dirX = 0f; var dirY = 0f
-            val pk: Float
-            val rl: Float
-            if (prev < 0) {
-                pk = pick * 0.5f
-                rl = 0f
-            } else {
-                val dx = x - mixLastX; val dy = y - mixLastY
-                val step = kotlin.math.sqrt(dx * dx + dy * dy)
-                if (step > 0.01f) { dirX = dx / step; dirY = dy / step }
-                val t = step / r
-                pk = 1f - (1f - pick * 0.9f).pow(t)
-                rl = 1f - (1f - reload * 0.9f).pow(t)
-            }
-            res[idx % 2].bind()
-            bindTex(1, res[(idx + 1) % 2].texture, progMix, "uRes")
-            GLES30.glUniform1i(loc(progMix, "uPrev"), prev)
-            GLES30.glUniform2f(loc(progMix, "uSample"), x + dirX * r * 0.5f, y + dirY * r * 0.5f)
-            GLES30.glUniform1f(loc(progMix, "uSampleR"), r * 0.45f)
-            GLES30.glUniform1f(loc(progMix, "uPick"), pk)
-            GLES30.glUniform1f(loc(progMix, "uReload"), rl)
-            drawRect(progMix, mixProj, idx.toFloat(), 0f, 1f, 1f)
-            mixIndex = idx
-            mixLastX = x; mixLastY = y
-        }
-        unbindTextures(8)
-        return base
+        GLES30.glUniform2f(loc(progMix, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+        GLES30.glUniform1i(loc(progMix, "uPrev"), prev)
+        GLES30.glUniform2f(loc(progMix, "uSample"), x + dirX * r * 0.5f, y + dirY * r * 0.5f)
+        GLES30.glUniform1f(loc(progMix, "uSampleR"), r * 0.45f)
+        GLES30.glUniform1f(loc(progMix, "uPick"), pk)
+        GLES30.glUniform1f(loc(progMix, "uReload"), rl)
+        drawRect(progMix, mixProj, idx.toFloat(), 0f, 1f, 1f)
+        unbindTextures(2)
+        mixIndex = idx
+        return idx
     }
 
     private fun drawDabs(
         d: DabBuffer, mvp: FloatArray, mode: Int, style: StrokeStyle,
         first: Int = 0, count: Int = d.count, mixBase: Int = -1,
     ) {
+        GLES30.glUseProgram(progDab)
+        GLES30.glUniform1i(loc(progDab, "uMixMode"), 0)
         val n = count * DabBuffer.STRIDE
         if (dabFloats.capacity() < n) dabFloats = Gl.floatBuffer(n * 2)
         dabFloats.clear()
@@ -537,7 +510,28 @@ class CanvasEngine(
         GLES30.glUniform2f(loc(progDab, "uGrainOffset"), style.grainOffsetX, style.grainOffsetY)
         GLES30.glUniform1f(loc(progDab, "uBoost"), brush.densityBoost.coerceIn(1f, 64f))
         GLES30.glEnable(GLES30.GL_BLEND)
-        if (mode == MODE_SMUDGE) {
+        if (mode == MODE_PAINT) {
+            GLES30.glUniform1i(loc(progDab, "uOutMode"), 4)
+            bindTex(2, compB.texture, progDab, "uLayer")
+            GLES30.glUniform2f(loc(progDab, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+            GLES30.glUniform2f(loc(progDab, "uDelta"), smudgeDelta[0], smudgeDelta[1])
+            setColorUniform(progDab, "uColor", style.color, style.opacity)
+            GLES30.glUniform1f(loc(progDab, "uStretch"), brush.colorStretch.coerceIn(0f, 1f))
+            GLES30.glUniform1f(loc(progDab, "uStreak"), brush.colorPickup.coerceIn(0f, 1f) * 0.6f)
+            GLES30.glUniform1f(loc(progDab, "uDensityExp"), paintDensityExp)
+            GLES30.glUniform1f(loc(progDab, "uTooth"), (brush.paperTooth * style.paper.tooth).coerceIn(0f, 1f))
+            GLES30.glUniform1f(loc(progDab, "uToothFine"), brush.toothFineness.coerceIn(0f, 1f))
+            bindTex(3, textureFor(style.paper.texture, repeat = true), progDab, "uPaper")
+            GLES30.glUniform1f(loc(progDab, "uPaperScale"), style.paper.scale * BrushTextures.PAPER_SIZE)
+            bindTex(4, textureFor(PaperType.FINE, repeat = true), progDab, "uFine")
+            GLES30.glUniform1f(loc(progDab, "uFineScale"), PaperType.FINE_SIZE.toFloat())
+            val res = mixTargets()
+            GLES30.glUniform1i(loc(progDab, "uMixMode"), 1)
+            GLES30.glUniform1i(loc(progDab, "uMixBase"), mixBase.coerceAtLeast(0))
+            bindTex(5, res[0].texture, progDab, "uRes0")
+            bindTex(6, res[1].texture, progDab, "uRes1")
+            GLES30.glDisable(GLES30.GL_BLEND)
+        } else if (mode == MODE_SMUDGE) {
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 3)
             bindTex(2, compB.texture, progDab, "uLayer")
             GLES30.glUniform2f(loc(progDab, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
@@ -551,15 +545,7 @@ class CanvasEngine(
             updatePullDir(d)
             val pull = brush.wetPull.coerceIn(0f, 1f) * 1.5f
             GLES30.glUniform2f(loc(progDab, "uPull"), pullDir[0] * pull, pullDir[1] * pull)
-            val mixing = mixBase >= 0
-            GLES30.glUniform1i(loc(progDab, "uMixMode"), if (mixing) 1 else 0)
-            GLES30.glUniform1f(loc(progDab, "uStreak"), if (mixing) brush.colorPickup.coerceIn(0f, 1f) * 0.8f else 0f)
-            if (mixing) {
-                val res = mixTargets()
-                GLES30.glUniform1i(loc(progDab, "uMixBase"), mixBase)
-                bindTex(5, res[0].texture, progDab, "uRes0")
-                bindTex(6, res[1].texture, progDab, "uRes1")
-            }
+            GLES30.glUniform1f(loc(progDab, "uStreak"), 0f)
             GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         } else if (mode == MODE_COLOR) {
@@ -589,7 +575,7 @@ class CanvasEngine(
     }
 
     private fun bakeStroke() {
-        if (strokeStyle?.smudge == true) {
+        if (strokeStyle?.direct == true) {
             finishSmudge(cancel = false)
             return
         }
@@ -630,7 +616,7 @@ class CanvasEngine(
     }
 
     private fun discardStroke() {
-        if (strokeStyle?.smudge == true) {
+        if (strokeStyle?.direct == true) {
             finishSmudge(cancel = true)
             return
         }
@@ -663,21 +649,36 @@ class CanvasEngine(
         smudgeHasLast = false
     }
 
-    /** Each dab pulls the paint from the previous dab position, one after the other. */
+    /**
+     * Each dab pulls the paint from the previous dab position, one after the other.
+     * Color mixing paint additionally lays down the reservoir color (see [mixDab]).
+     */
     private fun smudgeDabs(d: DabBuffer, style: StrokeStyle, dirty: IRect) {
         val layer = document?.current ?: return
+        val paint = style.paint
         val a = d.data
         for (i in 0 until d.count) {
             val o = i * DabBuffer.STRIDE
             val x = a[o]; val y = a[o + 1]; val r = a[o + 2]
-            if (!smudgeHasLast) {
+            val first = !smudgeHasLast
+            if (first) {
                 smudgeHasLast = true
                 smudgeLastX = x; smudgeLastY = y
-                continue
+                if (!paint) continue
             }
             val dx = x - smudgeLastX
             val dy = y - smudgeLastY
             smudgeLastX = x; smudgeLastY = y
+            var mixBase = -1
+            if (paint) {
+                val step = kotlin.math.sqrt(dx * dx + dy * dy)
+                val rr = r.coerceAtLeast(1f)
+                val travel = if (first) 0.5f else (step / rr).coerceIn(0.02f, 2f)
+                val dirX = if (step > 0.01f) dx / step else 0f
+                val dirY = if (step > 0.01f) dy / step else 0f
+                mixBase = mixDab(style, layer.target.texture, x, y, rr, dirX, dirY, travel)
+                paintDensityExp = travel
+            }
             val ext = r + 3f
             val box = IRect()
             box.union(floor(x - ext).toInt(), floor(y - ext).toInt(), ceil(x + ext).toInt(), ceil(y + ext).toInt())
@@ -696,13 +697,16 @@ class CanvasEngine(
             smudgeOne.add(x, y, r, a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9])
             layer.target.bind()
             smudgeDelta[0] = dx; smudgeDelta[1] = dy
-            drawDabs(smudgeOne, docProj, MODE_SMUDGE, style)
+            if (paint) drawDabs(smudgeOne, docProj, MODE_PAINT, style, mixBase = mixBase)
+            else drawDabs(smudgeOne, docProj, MODE_SMUDGE, style)
             strokeBounds.union(dst)
             dirty.union(dst)
         }
     }
 
     private val smudgeDelta = FloatArray(2)
+    /** Paint: distance of the current dab from the previous one, in radii. */
+    private var paintDensityExp = 1f
 
     private fun finishSmudge(cancel: Boolean) {
         strokeActive = false
@@ -775,7 +779,7 @@ class CanvasEngine(
             bindTex(1, layer.target.texture, progComposite, "uLayer")
             GLES30.glUniform1f(loc(progComposite, "uOpacity"), layer.opacity)
             GLES30.glUniform1i(loc(progComposite, "uMode"), layer.blendMode.glId)
-            val withStroke = strokeActive && style != null && !style.smudge && index == doc.currentIndex
+            val withStroke = strokeActive && style != null && !style.direct && index == doc.currentIndex
             if (withStroke) {
                 setStrokeUniforms(progComposite, style!!, layer.alphaLock, usePred = true)
             } else {
@@ -825,7 +829,6 @@ class CanvasEngine(
         GLES30.glUniform1f(loc(prog, "uCloudScale"), PaperType.CLOUDS_SCALE * 256f)
         GLES30.glUniform2f(loc(prog, "uNoiseOffset"), style.noiseX, style.noiseY)
         GLES30.glUniform1f(loc(prog, "uToothFine"), b.toothFineness.coerceIn(0f, 1f))
-        GLES30.glUniform1f(loc(prog, "uSolidPaint"), if (b.colorPickup > 0f) 1f else 0f)
         bindTex(7, textureFor(PaperType.FINE, repeat = true), prog, "uFine")
         GLES30.glUniform1f(loc(prog, "uFineScale"), PaperType.FINE_SIZE.toFloat())
     }
@@ -994,7 +997,7 @@ class CanvasEngine(
         private const val MODE_DAB_COLOR = 2
         /** Texels of the paint reservoir; must match RES_SIZE in Shaders.DAB_VS. */
         private const val MIX_RES_SIZE = 256
-        private const val MIX_CHUNK = 128
+        private const val MODE_PAINT = 4
         private const val MODE_SMUDGE = 3
         const val BG_R = 0.106f
         const val BG_G = 0.106f

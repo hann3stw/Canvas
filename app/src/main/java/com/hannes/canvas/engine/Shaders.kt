@@ -44,7 +44,6 @@ uniform float uTooth;      // dry media catch on the paper peaks
 uniform float uToothFine;  // 0 paper structure .. 1 pixel-fine pigment grain
 uniform sampler2D uFine;
 uniform float uFineScale;  // document px per fine-grain tile
-uniform float uSolidPaint; // opaque paint: where the tooth catches, the paint covers fully (dry brush)
 uniform float uPigmentVar;
 uniform sampler2D uPaper;
 uniform float uPaperScale; // document px per paper tile
@@ -94,9 +93,7 @@ float strokeAlpha(vec2 doc) {
         float depth = a * (2.6 - 1.4 * uTooth);
         float soft = 0.12 - 0.06 * uToothFine;
         float m = smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp);
-        float dry = m * (0.6 + 0.5 * hp);
-        if (uSolidPaint > 0.0) dry = mix(dry, m * min(1.0, a * 3.0) / max(a, 0.001), uSolidPaint);
-        a *= mix(1.0, dry, uTooth);
+        a *= mix(1.0, m * (0.6 + 0.5 * hp), uTooth);
     }
     if (uPigmentVar > 0.0) {
         float n2 = texture(uClouds, (doc * 0.7 + uNoiseOffset.yx) / uCloudScale).r;
@@ -283,14 +280,35 @@ uniform int uGrainFollow;  // tile scales with the dab radius
 uniform vec2 uGrainRot;    // cos, sin
 uniform vec2 uGrainOffset; // document px
 uniform float uBoost;      // saturation of shape x grain (dense Procreate spacing)
-uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color, 3 smudge
+uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color, 3 smudge, 4 paint
 uniform vec2 uDelta;    // smudge: offset to the previous dab (document px)
 uniform vec2 uPull;     // wet mix: pick up paint from behind the dab (stroke direction, in radii)
 uniform float uStreak;  // color mixing: the color underneath shows in the bristle grooves / soft edge
+uniform float uStretch;    // paint: how much of the dragged paint goes into the mix
+uniform float uDensityExp; // paint: distance since the previous dab in radii (flow per distance)
+uniform float uTooth;      // paint: dry brush on the paper tooth
+uniform float uToothFine;
+uniform sampler2D uPaper;
+uniform float uPaperScale;
+uniform sampler2D uFine;
+uniform float uFineScale;
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
 out vec4 o;
+
+// Pigment-like (subtractive) mixing: weighted geometric mean, so yellow + blue gives green
+vec3 pigmentMix(vec3 a, vec3 b, float t) {
+    return exp(mix(log(max(a, vec3(0.02))), log(max(b, vec3(0.02))), clamp(t, 0.0, 1.0)));
+}
+
+// premultiplied; paper (transparent) blends normally
+vec4 paintMix(vec4 a, vec4 b, float t) {
+    float al = mix(a.a, b.a, t);
+    if (a.a < 0.002 || b.a < 0.002 || al < 0.0001) return mix(a, b, t);
+    float tw = t * b.a / al;
+    return vec4(pigmentMix(a.rgb / a.a, b.rgb / b.a, tw) * al, al);
+}
 void main() {
     float f;
     if (uShapeMode == 0) {
@@ -320,6 +338,23 @@ void main() {
     } else if (uOutMode == 1) {
         float a = c * uColor.a;
         o = vec4(uColor.rgb * a, a);
+    } else if (uOutMode == 4) {
+        // paint (color mixing): straight onto the layer; mixes the reservoir color with the
+        // paint dragged from the previous dab position, in proportion to the distance covered
+        vec4 here = texture(uLayer, vDocPos / uDocSize);
+        vec4 src = texture(uLayer, (vDocPos - uDelta) / uDocSize);
+        float drag = clamp((uStretch + uStreak * (1.0 - shapeRaw)) * src.a, 0.0, 1.0);
+        vec4 mixed = paintMix(vec4(vColor.rgb, 1.0), src, drag);
+        float k0 = clamp(c * uColor.a, 0.0, 0.995);
+        if (uTooth > 0.0) {
+            float hp = texture(uPaper, vDocPos / uPaperScale).r;
+            if (uToothFine > 0.0) hp = mix(hp, texture(uFine, vDocPos / uFineScale).r, uToothFine);
+            float depth = c * (2.6 - 1.4 * uTooth);
+            float soft = 0.12 - 0.06 * uToothFine;
+            k0 *= mix(1.0, smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp), uTooth);
+        }
+        float k = 1.0 - pow(1.0 - k0, uDensityExp);
+        o = paintMix(here, mixed, k);
     } else if (uOutMode == 3) {
         // smudge: drag the paint from the previous dab position (uLayer = copy of the layer)
         vec4 here = texture(uLayer, vDocPos / uDocSize);
@@ -342,8 +377,8 @@ void main() {
 
     /**
      * Paint reservoir of color mixing brushes, one texel per dab: the brush picks up the
-     * color at the leading edge of the dab (layer + the stroke so far) and is refilled
-     * with fresh paint. Rendered one texel at a time, reading the previous texel.
+     * color at the leading edge of the dab and is refilled with fresh paint. Rendered one
+     * texel at a time, reading the previous texel.
      */
     const val MIX_FS = """#version 300 es
 precision highp float;
@@ -352,26 +387,37 @@ uniform sampler2D uLayerSrc;
 uniform sampler2D uRes;
 uniform int uPrev;        // previous reservoir texel, -1 = fresh paint
 uniform vec3 uPaint;      // straight paint color
+uniform vec2 uDocSize;
 uniform vec2 uSample;     // document px
 uniform float uSampleR;
 uniform float uPick;
 uniform float uReload;
 out vec4 o;
-""" + STROKE_LIB + """
+
+// Pigment-like (subtractive) mixing: weighted geometric mean, so yellow + blue gives green
+vec3 pigmentMix(vec3 a, vec3 b, float t) {
+    return exp(mix(log(max(a, vec3(0.02))), log(max(b, vec3(0.02))), clamp(t, 0.0, 1.0)));
+}
+
+// premultiplied; paper (transparent) blends normally
+vec4 paintMix(vec4 a, vec4 b, float t) {
+    float al = mix(a.a, b.a, t);
+    if (a.a < 0.002 || b.a < 0.002 || al < 0.0001) return mix(a, b, t);
+    float tw = t * b.a / al;
+    return vec4(pigmentMix(a.rgb / a.a, b.rgb / b.a, tw) * al, al);
+}
 void main() {
     vec3 r = uPrev < 0 ? uPaint : texelFetch(uRes, ivec2(uPrev, 0), 0).rgb;
     vec4 acc = vec4(0.0);
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
             vec2 p = uSample + vec2(float(i), float(j)) * uSampleR * 0.6;
-            vec4 c = texture(uLayerSrc, p / uDocSize);
-            if (uStrokeMode != 0) c = applyStroke(c, p);
-            acc += c;
+            acc += texture(uLayerSrc, p / uDocSize);
         }
     }
     acc /= 9.0;
-    if (acc.a > 0.002) r = mix(r, acc.rgb / acc.a, clamp(uPick * acc.a, 0.0, 1.0));
-    r = mix(r, uPaint, clamp(uReload, 0.0, 1.0));
+    if (acc.a > 0.002) r = pigmentMix(r, acc.rgb / acc.a, uPick * acc.a);
+    r = pigmentMix(r, uPaint, uReload);
     o = vec4(r, 1.0);
 }
 """

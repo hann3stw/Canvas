@@ -330,6 +330,7 @@ private fun ColorTab(b: Brush, set: (Brush) -> Unit) {
     Hint(R.string.color_mixing_hint)
     PercentSlider(R.string.param_color_pickup, b.colorPickup, 0f, 1f) { set(b.copy(colorPickup = it)) }
     PercentSlider(R.string.param_color_reload, b.colorReload, 0f, 1f) { set(b.copy(colorReload = it)) }
+    PercentSlider(R.string.param_color_stretch, b.colorStretch, 0f, 1f) { set(b.copy(colorStretch = it)) }
     Section(R.string.section_wet_mix)
     Hint(R.string.wet_mix_hint)
     PercentSlider(R.string.param_dilution, b.wetDilution, 0f, 1f) { set(b.copy(wetDilution = it)) }
