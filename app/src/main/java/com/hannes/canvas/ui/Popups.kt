@@ -45,6 +45,8 @@ internal fun PanelPopup(onDismiss: () -> Unit, content: @Composable () -> Unit) 
     ) {
         Surface(
             color = CanvasColors.Panel,
+            // light text and icons on the dark panel (a Popup does not inherit the screen's content color)
+            contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, CanvasColors.PanelBorder),
             shadowElevation = 8.dp,
