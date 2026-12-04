@@ -109,6 +109,14 @@ class CanvasController(
     private val _recentColors = MutableStateFlow<List<Int>>(emptyList())
     val recentColors: StateFlow<List<Int>> = _recentColors.asStateFlow()
 
+    /** Colors the user saved in the color panel ("My colors"). */
+    private val _customColors = MutableStateFlow<List<Int>>(emptyList())
+    val customColors: StateFlow<List<Int>> = _customColors.asStateFlow()
+
+    /** Last used tab of the color panel. */
+    var colorTab: Int = 0
+        set(v) { field = v; scheduleSave() }
+
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
     private val _canRedo = MutableStateFlow(false)
@@ -231,10 +239,6 @@ class CanvasController(
         scheduleSave()
     }
 
-    /** Colors the user saved in the color panel ("My colors"). */
-    private val _customColors = MutableStateFlow<List<Int>>(emptyList())
-    val customColors: StateFlow<List<Int>> = _customColors.asStateFlow()
-
     fun addCustomColor(c: Int) {
         if (c in _customColors.value) return
         _customColors.value = (_customColors.value + c).takeLast(60)
@@ -245,10 +249,6 @@ class CanvasController(
         _customColors.value = _customColors.value - c
         scheduleSave()
     }
-
-    /** Last used tab of the color panel. */
-    var colorTab: Int = 0
-        set(v) { field = v; scheduleSave() }
 
     private fun rememberColor(c: Int) {
         _recentColors.value = (listOf(c) + _recentColors.value.filter { it != c }).take(12)
