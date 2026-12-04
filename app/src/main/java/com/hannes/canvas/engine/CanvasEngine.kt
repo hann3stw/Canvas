@@ -1176,7 +1176,7 @@ class CanvasEngine(
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
         val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
-        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap, rimIntoBarrier = false) ?: return false
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap) ?: return false
         val r = res.rect
         val before = readRegion(layer.target, r)
         val after = before.copyOf()
@@ -1283,12 +1283,14 @@ class CanvasEngine(
 
     /** Magic wand: the connected area at a document position (see [FloodFill]). */
     fun selectWand(x: Float, y: Float, tolerance: Float, expand: Int, gap: Int, allLayers: Boolean, op: SelectOp) {
-        val layer = document?.current ?: return
+        val doc = document ?: return
+        val layer = doc.current ?: return
         val ix = x.toInt()
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return
         val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
-        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap, rimIntoBarrier = false) ?: return
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap, rimIntoBarrier = false,
+            emptyColor = if (allLayers && doc.backgroundVisible) doc.backgroundColor or (0xFF shl 24) else 0) ?: return
         val shape = ByteArray(res.mask.size) { if (res.mask[it] != 0.toByte()) -1 else 0 }
         applyShape(res.rect, shape, op)
     }

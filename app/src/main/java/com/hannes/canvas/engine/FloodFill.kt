@@ -23,6 +23,7 @@ object FloodFill {
     fun run(
         px: ByteArray, w: Int, h: Int, sx: Int, sy: Int,
         tolerance: Int, expand: Int, gap: Int = 0, rimIntoBarrier: Boolean = true,
+        emptyColor: Int = 0,
     ): Result? {
         if (sx !in 0 until w || sy !in 0 until h) return null
         val s = (sy * w + sx) * 4
@@ -35,10 +36,19 @@ object FloodFill {
         val barrier = ByteArray(n)
         // wand on an empty spot: everything with paint in it, however faint, is the other side,
         // so "tap the empty area + invert" really gets the whole stroke incl. its soft edge
-        val emptySeed = !rimIntoBarrier && a0 == 0
+        // ([emptyColor] = ARGB of the bare canvas in [px]: transparent, or the background color)
+        fun near(v: Int, c: Int) = kotlin.math.abs(v - c) <= 2
+        val er = (emptyColor shr 16) and 0xFF
+        val eg = (emptyColor shr 8) and 0xFF
+        val eb = emptyColor and 0xFF
+        val ea = (emptyColor ushr 24) and 0xFF
+        val emptySeed = !rimIntoBarrier && near(a0, ea) && (a0 == 0 || near(r0, er) && near(g0, eg) && near(b0, eb))
         for (i in 0 until n) {
             val o = i * 4
-            if (emptySeed && (px[o + 3].toInt() and 0xFF) > 2) {
+            if (emptySeed && (!near(px[o + 3].toInt() and 0xFF, a0) || a0 != 0 && (
+                    !near(px[o].toInt() and 0xFF, r0) || !near(px[o + 1].toInt() and 0xFF, g0) ||
+                        !near(px[o + 2].toInt() and 0xFF, b0)))
+            ) {
                 barrier[i] = 1
             } else if (kotlin.math.abs((px[o].toInt() and 0xFF) - r0) > tol ||
                 kotlin.math.abs((px[o + 1].toInt() and 0xFF) - g0) > tol ||

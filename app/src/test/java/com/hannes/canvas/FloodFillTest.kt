@@ -139,4 +139,15 @@ class FloodFillTest {
         val f = FloodFill.run(px, 6, 1, 0, 0, tolerance = 80, expand = 0, gap = 0)!!
         assertEquals(3, f.mask.count { it == FloodFill.CORE })
     }
+
+    @Test
+    fun wandOnBareBackgroundColorLeavesEvenFaintPaintOut() {
+        // opaque white background (all layers): a light grey stroke edge, then the stroke
+        val px = ByteArray(6 * 4) { -1 }
+        for (k in 0..2) { px[2 * 4 + k] = 230.toByte(); px[3 * 4 + k] = 0 }
+        val r = FloodFill.run(px, 6, 1, 0, 0, tolerance = 80, expand = 0, gap = 0, rimIntoBarrier = false,
+            emptyColor = 0xFFFFFFFF.toInt())!!
+        val sel = (0 until 6).filter { x -> x - r.rect.left in 0 until r.rect.width && r.mask[x - r.rect.left] != 0.toByte() }
+        assertEquals(listOf(0, 1), sel)
+    }
 }
