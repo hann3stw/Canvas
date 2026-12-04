@@ -500,10 +500,11 @@ class CanvasView(
         val color = controller.color.value
         val tol = controller.fillTolerance
         val expand = controller.fillExpand
+        val gap = controller.fillGap
         val all = controller.fillAllLayers
         renderer?.execute {
             engine.runGl {
-                if (fill(dx, dy, color, tol, expand, all)) renderer?.renderMultiBufferedLayer(emptyList())
+                if (fill(dx, dy, color, tol, expand, gap, all)) renderer?.renderMultiBufferedLayer(emptyList())
             }
         }
     }

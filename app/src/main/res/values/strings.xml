@@ -297,6 +297,8 @@
     <string name="tool_fill">Fill</string>
     <string name="fill_tolerance">Tolerance %1$d %%</string>
     <string name="fill_tolerance_desc">How similar a color must be to the tapped one to be filled</string>
+    <string name="fill_gap">Close gaps %1$d px</string>
+    <string name="fill_gap_desc">Keeps the fill from leaking through grainy pencil lines and small gaps in the line art</string>
     <string name="fill_expand">Expand %1$d px</string>
     <string name="fill_expand_desc">Fills a little under line edges so no light seam remains (the lines stay on top)</string>
     <string name="fill_reference">Find the area on</string>

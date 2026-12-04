@@ -292,6 +292,8 @@
     <string name="tool_fill">Füllen</string>
     <string name="fill_tolerance">Toleranz %1$d %%</string>
     <string name="fill_tolerance_desc">Wie ähnlich eine Farbe der angetippten sein muss, um mitgefüllt zu werden</string>
+    <string name="fill_gap">Lücken schließen %1$d px</string>
+    <string name="fill_gap_desc">Verhindert, dass die Füllung durch körnige Bleistiftlinien und kleine Lücken in den Linien ausläuft</string>
     <string name="fill_expand">Erweitern %1$d px</string>
     <string name="fill_expand_desc">Füllt etwas unter die Linienränder, damit kein heller Rand bleibt (die Linien bleiben oben)</string>
     <string name="fill_reference">Fläche erkennen auf</string>

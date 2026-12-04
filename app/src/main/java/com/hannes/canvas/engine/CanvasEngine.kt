@@ -1126,7 +1126,7 @@ class CanvasEngine(
      * layer or on the visible picture ([allLayers]); see [FloodFill].
      * @return false if nothing was filled.
      */
-    fun fill(x: Float, y: Float, color: Int, tolerance: Float, expand: Int, allLayers: Boolean): Boolean {
+    fun fill(x: Float, y: Float, color: Int, tolerance: Float, expand: Int, gap: Int, allLayers: Boolean): Boolean {
         val doc = document ?: return false
         val layer = doc.current ?: return false
         if (strokeActive || !layer.visible) return false
@@ -1134,7 +1134,7 @@ class CanvasEngine(
         val iy = y.toInt()
         if (ix !in 0 until docWidth || iy !in 0 until docHeight) return false
         val ref = readRegion(if (allLayers) compA else layer.target, fullRect)
-        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand) ?: return false
+        val res = FloodFill.run(ref, docWidth, docHeight, ix, iy, (tolerance * 255f).toInt(), expand, gap) ?: return false
         val r = res.rect
         val before = readRegion(layer.target, r)
         val after = before.copyOf()

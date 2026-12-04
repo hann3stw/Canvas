@@ -3,10 +3,13 @@ package com.hannes.canvas.engine
 /**
  * Flood fill on RGBA pixels (pure, testable).
  *
- * The region is everything connected to the seed whose color differs from the seed color by at
- * most [tolerance] (0..255, per channel incl. alpha). Around it a rim of [expand] px is added:
- * the fill is painted *behind* existing paint there, so it reaches under anti-aliased line edges
- * without covering the lines (no light halo between line and fill).
+* The region is everything connected to the seed whose color differs from the seed color by at
+ * most [tolerance] (0..255, per channel incl. alpha). Pixels outside that are barriers (lines).
+ *
+ * Gap closing: the barriers are first grown by [gap] px, so the fill cannot slip through the
+ * small holes of grainy pencil / chalk lines or tiny gaps in a sketch. The region found that way
+ * is grown back by [gap] px afterwards, plus a rim of [expand] px; the fill is painted *behind*
+ * existing paint there, so it reaches under anti-aliased line edges without covering the lines.
  */
 object FloodFill {
     const val CORE: Byte = 1
@@ -15,7 +18,10 @@ object FloodFill {
     /** [mask] covers [rect] (row-major, rect.width per row): 0 outside, [CORE] or [RIM]. */
     class Result(val mask: ByteArray, val rect: IRect)
 
-    fun run(px: ByteArray, w: Int, h: Int, sx: Int, sy: Int, tolerance: Int, expand: Int): Result? {
+    fun run(
+        px: ByteArray, w: Int, h: Int, sx: Int, sy: Int,
+        tolerance: Int, expand: Int, gap: Int = 0,
+    ): Result? {
         if (sx !in 0 until w || sy !in 0 until h) return null
         val s = (sy * w + sx) * 4
         val r0 = px[s].toInt() and 0xFF
@@ -23,21 +29,35 @@ object FloodFill {
         val b0 = px[s + 2].toInt() and 0xFF
         val a0 = px[s + 3].toInt() and 0xFF
         val tol = tolerance.coerceIn(0, 255)
-        fun inside(i: Int): Boolean {
+        val n = w * h
+        val barrier = ByteArray(n)
+        for (i in 0 until n) {
             val o = i * 4
-            return kotlin.math.abs((px[o].toInt() and 0xFF) - r0) <= tol &&
-                kotlin.math.abs((px[o + 1].toInt() and 0xFF) - g0) <= tol &&
-                kotlin.math.abs((px[o + 2].toInt() and 0xFF) - b0) <= tol &&
-                kotlin.math.abs((px[o + 3].toInt() and 0xFF) - a0) <= tol
+            if (kotlin.math.abs((px[o].toInt() and 0xFF) - r0) > tol ||
+                kotlin.math.abs((px[o + 1].toInt() and 0xFF) - g0) > tol ||
+                kotlin.math.abs((px[o + 2].toInt() and 0xFF) - b0) > tol ||
+                kotlin.math.abs((px[o + 3].toInt() and 0xFF) - a0) > tol
+            ) barrier[i] = 1
         }
 
-        val filled = ByteArray(w * h)
+        // close gaps; when the seed sits in a spot narrower than the gap, close less
+        var g = gap.coerceIn(0, 32)
+        var blocked = barrier
+        while (g > 0) {
+            blocked = grow(barrier, w, h, g)
+            if (blocked[sy * w + sx] == 0.toByte()) break
+            g /= 2
+        }
+        if (g == 0) blocked = barrier
+
+        val filled = ByteArray(n)
         var stack = IntArray(1024)
         var sp = 0
         fun push(i: Int) {
             if (sp == stack.size) stack = stack.copyOf(stack.size * 2)
             stack[sp++] = i
         }
+        fun open(i: Int) = filled[i] == 0.toByte() && blocked[i] == 0.toByte()
         var minX = sx; var maxX = sx; var minY = sy; var maxY = sy
         push(sy * w + sx)
         while (sp > 0) {
@@ -47,8 +67,8 @@ object FloodFill {
             var xl = i % w
             var xr = xl
             val row = y * w
-            while (xl > 0 && filled[row + xl - 1] == 0.toByte() && inside(row + xl - 1)) xl--
-            while (xr < w - 1 && filled[row + xr + 1] == 0.toByte() && inside(row + xr + 1)) xr++
+            while (xl > 0 && open(row + xl - 1)) xl--
+            while (xr < w - 1 && open(row + xr + 1)) xr++
             for (x in xl..xr) filled[row + x] = 1
             if (xl < minX) minX = xl
             if (xr > maxX) maxX = xr
@@ -59,11 +79,10 @@ object FloodFill {
                 val nrow = ny * w
                 var x = xl
                 while (x <= xr) {
-                    val j = nrow + x
-                    if (filled[j] == 0.toByte() && inside(j)) {
-                        push(j)
+                    if (open(nrow + x)) {
+                        push(nrow + x)
                         // skip the rest of this run, it is filled from the pushed seed
-                        while (x <= xr && filled[nrow + x] == 0.toByte() && inside(nrow + x)) x++
+                        while (x <= xr && open(nrow + x)) x++
                     } else {
                         x++
                     }
@@ -71,7 +90,7 @@ object FloodFill {
             }
         }
 
-        val e = expand.coerceIn(0, 32)
+        val e = (g + expand.coerceIn(0, 32))
         val rect = IRect(
             (minX - e).coerceAtLeast(0), (minY - e).coerceAtLeast(0),
             (maxX + 1 + e).coerceAtMost(w), (maxY + 1 + e).coerceAtMost(h),
@@ -86,6 +105,27 @@ object FloodFill {
         }
         if (e > 0) dilate(mask, rw, rh, e)
         return Result(mask, rect)
+    }
+
+    /** Binary square dilation of [src] (0/1) by [r] px into a new array. */
+    private fun grow(src: ByteArray, w: Int, h: Int, r: Int): ByteArray {
+        val tmp = ByteArray(w * h)
+        val out = ByteArray(w * h)
+        val pre = IntArray(maxOf(w, h) + 1)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) pre[x + 1] = pre[x] + src[row + x]
+            for (x in 0 until w) {
+                if (pre[(x + r + 1).coerceAtMost(w)] - pre[(x - r).coerceAtLeast(0)] > 0) tmp[row + x] = 1
+            }
+        }
+        for (x in 0 until w) {
+            for (y in 0 until h) pre[y + 1] = pre[y] + tmp[y * w + x]
+            for (y in 0 until h) {
+                if (pre[(y + r + 1).coerceAtMost(h)] - pre[(y - r).coerceAtLeast(0)] > 0) out[y * w + x] = 1
+            }
+        }
+        return out
     }
 
     /** Square dilation by [r] px (separable, prefix sums); new pixels become [RIM]. */

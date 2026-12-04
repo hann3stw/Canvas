@@ -61,4 +61,47 @@ class FloodFillTest {
         assertEquals(128, dst[7].toInt() and 0xFF)
         assertEquals(128, dst[5].toInt() and 0xFF)
     }
+
+    /** A 40 x 40 ring like a grainy pencil line: 3 px wide with 1 px holes straight through. */
+    private fun grainyRing(): ByteArray {
+        val w = 40
+        val px = ByteArray(w * w * 4) { 0xFF.toByte() }
+        for (y in 0 until w) for (x in 0 until w) {
+            val d = maxOf(kotlin.math.abs(x - 20), kotlin.math.abs(y - 20))
+            if (d in 12..14 && x % 6 != 0 && y % 6 != 0) {
+                val o = (y * w + x) * 4
+                px[o] = 0; px[o + 1] = 0; px[o + 2] = 0
+            }
+        }
+        return px
+    }
+
+    @Test
+    fun grainyLineLeaksWithoutGapClosing() {
+        val r = FloodFill.run(grainyRing(), 40, 40, 20, 20, tolerance = 10, expand = 0, gap = 0)!!
+        assertEquals(0, r.rect.left) // leaked to the border
+    }
+
+    @Test
+    fun gapClosingKeepsFillInsideGrainyLine() {
+        val r = FloodFill.run(grainyRing(), 40, 40, 20, 20, tolerance = 10, expand = 1, gap = 2)!!
+        // inside is 9..31, the ring 6..8 / 32..34; with gap + expand it reaches into the line only
+        assert(r.rect.left >= 6) { "left ${r.rect.left}" }
+        assert(r.rect.right <= 35) { "right ${r.rect.right}" }
+        // the whole inside is covered
+        val inside = (23 * 23)
+        assert(r.mask.count { it != 0.toByte() } >= inside)
+    }
+
+    @Test
+    fun narrowSpotStillFillsWithSmallerGap() {
+        // tap inside a 3 px wide channel: gap 4 would block the seed, so it falls back
+        val w = 20
+        val px = ByteArray(w * w * 4) { 0xFF.toByte() }
+        for (y in 0 until w) for (x in 0 until w) if (x == 8 || x == 12) {
+            val o = (y * w + x) * 4; px[o] = 0; px[o + 1] = 0; px[o + 2] = 0
+        }
+        val r = FloodFill.run(px, w, w, 10, 10, tolerance = 10, expand = 0, gap = 4)!!
+        assertEquals(9, r.rect.left); assertEquals(12, r.rect.right)
+    }
 }

@@ -28,6 +28,7 @@ import kotlin.math.roundToInt
 fun FillOptionsPopup(controller: CanvasController, onDismiss: () -> Unit) {
     var tol by remember { mutableFloatStateOf(controller.fillTolerance) }
     var expand by remember { mutableFloatStateOf(controller.fillExpand.toFloat()) }
+    var gap by remember { mutableFloatStateOf(controller.fillGap.toFloat()) }
     var all by remember { mutableStateOf(controller.fillAllLayers) }
     PanelPopup(onDismiss) {
         Column(Modifier.width(340.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -35,6 +36,14 @@ fun FillOptionsPopup(controller: CanvasController, onDismiss: () -> Unit) {
             Text(stringResource(R.string.fill_tolerance, (tol * 100).roundToInt()), fontSize = 14.sp)
             Slider(value = tol, onValueChange = { tol = it; controller.fillTolerance = it })
             Text(stringResource(R.string.fill_tolerance_desc), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.fill_gap, gap.roundToInt()), fontSize = 14.sp)
+            Slider(
+                value = gap,
+                onValueChange = { gap = it; controller.fillGap = it.roundToInt() },
+                valueRange = 0f..16f,
+                steps = 15,
+            )
+            Text(stringResource(R.string.fill_gap_desc), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(R.string.fill_expand, expand.roundToInt()), fontSize = 14.sp)
             Slider(
                 value = expand,

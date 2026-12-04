@@ -119,6 +119,7 @@ class CanvasController(
     var fillTolerance: Float = 0.2f
         set(v) { field = v.coerceIn(0f, 1f); scheduleSave() }
     var fillExpand: Int = 2
+    var fillGap: Int = 4
         set(v) { field = v.coerceIn(0, 10); scheduleSave() }
     var fillAllLayers: Boolean = true
         set(v) { field = v; scheduleSave() }
@@ -306,6 +307,7 @@ class CanvasController(
             .putInt("color_tab", colorTab)
             .putFloat("fill_tolerance", fillTolerance)
             .putInt("fill_expand", fillExpand)
+            .putInt("fill_gap", fillGap)
             .putBoolean("fill_all_layers", fillAllLayers)
             .apply()
     }
@@ -325,6 +327,7 @@ class CanvasController(
         colorTab = prefs.getInt("color_tab", 0)
         fillTolerance = prefs.getFloat("fill_tolerance", 0.2f)
         fillExpand = prefs.getInt("fill_expand", 2)
+        fillGap = prefs.getInt("fill_gap", 4)
         fillAllLayers = prefs.getBoolean("fill_all_layers", true)
         loadSliders()
     }
