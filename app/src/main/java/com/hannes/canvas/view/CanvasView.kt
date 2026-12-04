@@ -60,8 +60,8 @@ private object Es3EglSpec : EGLSpec by EGLSpec.V14 {
 class CanvasView(
     context: Context,
     private val controller: CanvasController,
-    val docWidth: Int,
-    val docHeight: Int,
+    override val docWidth: Int,
+    override val docHeight: Int,
 ) : SurfaceView(context), CanvasBridge, EngineListener {
 
     private val glRenderer = GLRenderer(
@@ -95,7 +95,7 @@ class CanvasView(
 
     // --------------------------------------------------------- stylus state
 
-    private enum class StrokeMode { NONE, DRAW, PICK, FILL, SELECT_SHAPE, SELECT_MOVE, WAND, TRANSFORM, IGNORE }
+    private enum class StrokeMode { NONE, DRAW, PICK, FILL, SELECT_SHAPE, SELECT_MOVE, WAND, TRANSFORM, REF_MOVE, IGNORE }
 
     private var mode = StrokeMode.NONE
     private var stylusPointerId = -1
@@ -136,6 +136,10 @@ class CanvasView(
             override fun onTransform(panX: Float, panY: Float, scale: Float, rotationDeg: Float, focusX: Float, focusY: Float) {
                 if (fingersOnContent(focusX, focusY)) {
                     transformByFingers(panX, panY, scale, rotationDeg, focusX, focusY)
+                    return
+                }
+                if (fingersOnReference(focusX, focusY)) {
+                    controller.refs.moveOverlay(fingerAffine(panX, panY, scale, rotationDeg, focusX, focusY))
                     return
                 }
                 viewMatrix.postTranslate(panX, panY)
@@ -312,6 +316,13 @@ class CanvasView(
     }
 
     private fun beginStroke(e: MotionEvent, idx: Int, hold: Boolean) {
+        if (controller.refs.adjusting.value) {
+            // adjusting the template: the pen drags it, nothing is drawn
+            mode = StrokeMode.REF_MOVE
+            val d = toDoc(e.getX(idx), e.getY(idx))
+            refLastX = d[0]; refLastY = d[1]
+            return
+        }
         val ts = tState
         if (ts != null) {
             // while transforming the pen (also its eraser end) only works the transform box
@@ -555,9 +566,8 @@ class CanvasView(
         return fingerTarget == 1
     }
 
-    /** Two fingers on the content: move, scale and rotate it like the view would move. */
-    private fun transformByFingers(panX: Float, panY: Float, scale: Float, rotationDeg: Float, fx: Float, fy: Float) {
-        val ts = tState ?: return
+    /** The document -> document affine (a b c d e f) of a finger gesture, as the view would move. */
+    private fun fingerAffine(panX: Float, panY: Float, scale: Float, rotationDeg: Float, fx: Float, fy: Float): FloatArray {
         val sv = Matrix()
         sv.postTranslate(panX, panY)
         sv.postScale(scale, scale, fx, fy)
@@ -567,8 +577,28 @@ class CanvasView(
         t.postConcat(inverse)
         val v = FloatArray(9)
         t.getValues(v)
+        return floatArrayOf(v[Matrix.MSCALE_X], v[Matrix.MSKEW_X], v[Matrix.MTRANS_X], v[Matrix.MSKEW_Y], v[Matrix.MSCALE_Y], v[Matrix.MTRANS_Y])
+    }
+
+    private var refLastX = 0f
+    private var refLastY = 0f
+
+    /** While adjusting the template, fingers that start on it move it (elsewhere they move the view). */
+    private fun fingersOnReference(fx: Float, fy: Float): Boolean {
+        if (!controller.refs.adjusting.value) return false
+        if (fingerTarget == 0) {
+            val d = toDoc(fx, fy)
+            fingerTarget = if (controller.refs.overlayContains(d[0], d[1])) 3 else 2
+        }
+        return fingerTarget == 3
+    }
+
+    /** Two fingers on the content: move, scale and rotate it like the view would move. */
+    private fun transformByFingers(panX: Float, panY: Float, scale: Float, rotationDeg: Float, fx: Float, fy: Float) {
+        val ts = tState ?: return
+        val a = fingerAffine(panX, panY, scale, rotationDeg, fx, fy)
         val before = ts.copy()
-        ts.applyAffine(v[Matrix.MSCALE_X], v[Matrix.MSKEW_X], v[Matrix.MTRANS_X], v[Matrix.MSKEW_Y], v[Matrix.MSCALE_Y], v[Matrix.MTRANS_Y])
+        ts.applyAffine(a[0], a[1], a[2], a[3], a[4], a[5])
         if (!ts.isValid() && before.isValid()) ts.set(before)
         transformChanged()
     }
@@ -667,6 +697,13 @@ class CanvasView(
                 send(dabs, predicted, begin = false, end = false)
             }
             StrokeMode.PICK -> pick(e.getX(idx), e.getY(idx))
+            StrokeMode.REF_MOVE -> {
+                val d = toDoc(e.getX(idx), e.getY(idx))
+                val dx = d[0] - refLastX
+                val dy = d[1] - refLastY
+                refLastX = d[0]; refLastY = d[1]
+                controller.refs.moveOverlay(floatArrayOf(1f, 0f, dx, 0f, 1f, dy))
+            }
             StrokeMode.SELECT_SHAPE, StrokeMode.SELECT_MOVE -> moveSelect(e, idx)
             StrokeMode.TRANSFORM -> {
                 val ts = tState ?: return
@@ -786,7 +823,10 @@ class CanvasView(
     override fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean) =
         controller.onHistoryChanged(canUndo, canRedo)
 
-    override fun onDocumentReady(width: Int, height: Int) = requestRedraw()
+    override fun onDocumentReady(width: Int, height: Int) {
+        controller.refs.onCanvasReady()
+        requestRedraw()
+    }
 
     override fun onLayersChanged(state: com.hannes.canvas.engine.LayersState) = controller.onLayersChanged(state)
 
@@ -841,6 +881,32 @@ class CanvasView(
     }
 
     fun redraw() = requestRedraw()
+
+    // ------------------------------------------------------- reference template
+
+    private class RefPlacement(val m: FloatArray?, val opacity: Float, val gray: Boolean)
+    private val pendingRef = java.util.concurrent.atomic.AtomicReference<RefPlacement?>(null)
+
+    override fun setReferenceImage(bmp: android.graphics.Bitmap?) {
+        renderer?.execute { engine.runGl { setReferenceImage(bmp) } }
+    }
+
+    override fun setReferencePlacement(m: FloatArray?, opacity: Float, gray: Boolean) {
+        // only the newest placement is applied when the GL thread falls behind (finger gestures)
+        if (pendingRef.getAndSet(RefPlacement(m, opacity, gray)) == null) {
+            renderer?.execute {
+                val p = pendingRef.getAndSet(null)
+                if (p != null) engine.runGl {
+                    setReferencePlacement(p.m, p.opacity, p.gray)
+                    renderer?.renderMultiBufferedLayer(emptyList())
+                }
+            }
+        }
+    }
+
+    override fun snapshotCanvas(maxSide: Int, onReady: (android.graphics.Bitmap) -> Unit) {
+        renderer?.execute { engine.runGl { snapshotComposite(maxSide, onReady) } }
+    }
 
 
 

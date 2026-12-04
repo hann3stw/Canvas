@@ -119,6 +119,16 @@ class CanvasEngine(
     private var progMix = 0
     private var progSelBake = 0
     private var progTransform = 0
+    private var progRef = 0
+    /** Reference overlay (template on the canvas, never painted into the layers). */
+    private var refTex = 0
+    private var refW = 0
+    private var refH = 0
+    private var refMatrix: FloatArray? = null
+    private var refOpacity = 0.5f
+    private var refGray = false
+    private val refMvp = FloatArray(16)
+    private val refM4 = FloatArray(16)
     /** Float render targets available (stroke coverage, paint reservoir). */
     private var floatTargets = false
     /** Paint reservoir of color mixing brushes: even / odd dab texels (ping-pong). */
@@ -188,6 +198,7 @@ class CanvasEngine(
         progMix = Gl.program(Shaders.RECT_VS, Shaders.MIX_FS)
         progSelBake = Gl.program(Shaders.RECT_VS, Shaders.SEL_BAKE_FS)
         progTransform = Gl.program(Shaders.TRANSFORM_VS, Shaders.TRANSFORM_FS)
+        progRef = Gl.program(Shaders.RECT_VS, Shaders.REF_FS)
         Matrix.orthoM(mixProj, 0, 0f, MIX_RES_SIZE.toFloat(), 0f, 1f, -1f, 1f)
 
         val bufs = IntArray(2)
@@ -356,6 +367,115 @@ class CanvasEngine(
         GLES30.glUniform1f(loc(progDisplay, "uAntPhase"), ((android.os.SystemClock.uptimeMillis() / 140L) % 1000L).toFloat())
         drawRect(progDisplay, screenMvp, 0f, 0f, docWidth.toFloat(), docHeight.toFloat())
         unbindTextures(4)
+        drawReferenceOverlay()
+    }
+
+    private fun drawReferenceOverlay() {
+        val m = refMatrix ?: return
+        if (refTex == 0 || refOpacity <= 0f) return
+        // image px -> document (affine a b c / d e f) -> screen
+        refM4.fill(0f)
+        refM4[0] = m[0]; refM4[4] = m[1]; refM4[12] = m[2]
+        refM4[1] = m[3]; refM4[5] = m[4]; refM4[13] = m[5]
+        refM4[10] = 1f; refM4[15] = 1f
+        Matrix.multiplyMM(refMvp, 0, screenMvp, 0, refM4, 0)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glUseProgram(progRef)
+        bindTex(0, refTex, progRef, "uTex")
+        GLES30.glUniform2f(loc(progRef, "uSize"), refW.toFloat(), refH.toFloat())
+        GLES30.glUniform1f(loc(progRef, "uOpacity"), refOpacity)
+        GLES30.glUniform1i(loc(progRef, "uGray"), if (refGray) 1 else 0)
+        drawRect(progRef, refMvp, 0f, 0f, refW.toFloat(), refH.toFloat())
+        unbindTextures(1)
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /** New template image for the overlay (null removes it). */
+    fun setReferenceImage(bmp: android.graphics.Bitmap?) {
+        if (refTex != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(refTex), 0)
+            refTex = 0
+        }
+        if (bmp == null) return
+        val t = IntArray(1)
+        GLES30.glGenTextures(1, t, 0)
+        refTex = t[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, refTex)
+        android.opengl.GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        refW = bmp.width
+        refH = bmp.height
+    }
+
+    /** Placement (image px -> document: a b c d e f; null hides), opacity and gray view of the overlay. */
+    fun setReferencePlacement(m: FloatArray?, opacity: Float, gray: Boolean) {
+        refMatrix = m?.copyOf()
+        refOpacity = opacity
+        refGray = gray
+    }
+
+    private var snapMid: RenderTarget? = null
+    private var snapSmall: RenderTarget? = null
+
+    /** The whole picture (all layers + background), at most [maxSide] px, for the canvas reference. */
+    fun snapshotComposite(maxSide: Int, onReady: (android.graphics.Bitmap) -> Unit) {
+        if (document == null) return
+        val f = maxSide.toFloat() / maxOf(docWidth, docHeight)
+        val tw = (docWidth * f).toInt().coerceAtLeast(1)
+        val th = (docHeight * f).toInt().coerceAtLeast(1)
+        val mid = snapMid?.takeIf { it.width == tw * 2 } ?: RenderTarget(tw * 2, th * 2).also { snapMid?.release(); snapMid = it }
+        val small = snapSmall?.takeIf { it.width == tw } ?: RenderTarget(tw, th).also { snapSmall?.release(); snapSmall = it }
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, compA.fbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, mid.fbo)
+        GLES30.glBlitFramebuffer(0, 0, docWidth, docHeight, 0, 0, mid.width, mid.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, mid.fbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, small.fbo)
+        GLES30.glBlitFramebuffer(0, 0, mid.width, mid.height, 0, 0, tw, th, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        val buf = ByteBuffer.allocateDirect(tw * th * 4).order(ByteOrder.nativeOrder())
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.fbo)
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, tw, th, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        buf.position(0)
+        val bmp = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(buf)
+        main.post { onReady(bmp) }
+    }
+
+    /**
+     * Puts an image on a new layer above the current one: at its own size in the middle of the
+     * canvas, scaled down to fit when it is larger. One undo step.
+     * @return false when no layer could be added.
+     */
+    fun importImageLayer(src: android.graphics.Bitmap): Boolean {
+        val doc = document ?: return false
+        if (strokeActive || transform != null || doc.layers.size >= maxLayers) return false
+        val f = minOf(1f, docWidth.toFloat() / src.width, docHeight.toFloat() / src.height)
+        val w = (src.width * f).toInt().coerceIn(1, docWidth)
+        val h = (src.height * f).toInt().coerceIn(1, docHeight)
+        val scaled = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(scaled).drawBitmap(
+            src, null, android.graphics.Rect(0, 0, w, h),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG),
+        )
+        val data = ByteArray(w * h * 4)
+        scaled.copyPixelsToBuffer(ByteBuffer.wrap(data))
+        scaled.recycle()
+        val index = doc.currentIndex + 1
+        val layer = Layer(doc.newLayerId(), nextLayerName(doc), RenderTarget(docWidth, docHeight))
+        val r = IRect((docWidth - w) / 2, (docHeight - h) / 2, (docWidth - w) / 2 + w, (docHeight - h) / 2 + h)
+        writeRegion(layer.target, r, data)
+        doc.layers.add(index, layer)
+        doc.currentIndex = index
+        undo.push(LayerPresence(layer.id, index, null, presentAfter = true))
+        afterLayerChange()
+        refreshThumbnail(layer)
+        return true
     }
 
     // ------------------------------------------------------------- strokes

@@ -78,6 +78,14 @@ interface CanvasBridge {
     fun cancelTransform()
     fun transformAction(a: TransformAction)
     fun refreshTransformOverlay()
+    val docWidth: Int
+    val docHeight: Int
+    /** Template picture drawn over the canvas (null removes it). */
+    fun setReferenceImage(bmp: Bitmap?)
+    /** Template placement, image px -> document (a b c d e f); null hides it. */
+    fun setReferencePlacement(m: FloatArray?, opacity: Float, gray: Boolean)
+    /** Picture of the whole drawing, at most [maxSide] px (delivered on the main thread). */
+    fun snapshotCanvas(maxSide: Int, onReady: (Bitmap) -> Unit)
 }
 
 /**
@@ -297,6 +305,7 @@ class CanvasController(
         loadSliders()
         scheduleSave()
         if (t == Tool.TRANSFORM && cur != Tool.TRANSFORM) {
+            refs.setAdjusting(false)
             toolBeforeTransform = cur
             bridge?.beginTransform()
         }
@@ -499,6 +508,7 @@ class CanvasController(
 
     fun onLayersChanged(s: LayersState) {
         _layers.value = s
+        refs.onCanvasChanged()
         val ids = s.layers.map { it.id }.toSet()
         if (_thumbnails.value.keys.any { it !in ids }) _thumbnails.value = _thumbnails.value.filterKeys { it in ids }
     }
@@ -560,6 +570,7 @@ class CanvasController(
     fun onHistoryChanged(u: Boolean, r: Boolean) {
         _canUndo.value = u
         _canRedo.value = r
+        refs.onCanvasChanged()
     }
 
     fun show(@StringRes res: Int, @StringRes argRes: Int? = null, arg: String? = null) {
@@ -568,7 +579,7 @@ class CanvasController(
     }
 
     /** Messages about imports and errors are always shown, a little longer. */
-    private fun showImportant(@StringRes res: Int, vararg args: Any) {
+    fun showImportant(@StringRes res: Int, vararg args: Any) {
         _feedback.value = Feedback(res, seq = ++seq, args = args.toList(), durationMs = 2800)
     }
 
@@ -704,4 +715,7 @@ class CanvasController(
             PenAction.NONE -> Unit
         }
     }
+
+    /** Reference pictures (floating window and template on the canvas). */
+    val refs = ReferenceController(context, this)
 }

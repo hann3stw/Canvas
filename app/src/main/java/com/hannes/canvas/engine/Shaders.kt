@@ -301,6 +301,22 @@ void main() {
 """
 
     /** Transform: the floating content drawn on a deformed mesh (position = document px, uv into the content). */
+    /** Reference image placed on the canvas (tracing template); vDoc = image px. */
+    const val REF_FS = """#version 300 es
+precision mediump float;
+in vec2 vDoc;
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform float uOpacity;
+uniform int uGray;
+out vec4 o;
+void main() {
+    vec4 c = texture(uTex, vDoc / uSize);
+    if (uGray == 1) c.rgb = vec3(dot(c.rgb, vec3(0.299, 0.587, 0.114)));
+    o = c * uOpacity;
+}
+"""
+
     const val TRANSFORM_VS = """#version 300 es
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;

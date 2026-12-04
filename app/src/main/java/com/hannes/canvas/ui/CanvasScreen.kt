@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.DropdownMenu
@@ -88,6 +89,9 @@ fun CanvasScreen(controller: CanvasController, onOpenSettings: () -> Unit, onEdi
                 .align(if (settings.sidebarRight) Alignment.CenterEnd else Alignment.CenterStart)
                 .padding(horizontal = 8.dp)
         )
+        TemplateBar(controller, Modifier.align(Alignment.TopStart).padding(top = 56.dp, start = 8.dp))
+        ReferenceWindow(controller)
+        TemplateAdjustHint(controller, Modifier.align(Alignment.TopCenter).padding(top = 112.dp))
         FeedbackPill(controller, Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
         EyedropperHint(controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
         SizePreview(controller, Modifier.align(Alignment.Center))
@@ -158,6 +162,8 @@ private fun TopBar(
     var fillOpen by remember { mutableStateOf(false) }
     var selectOpen by remember { mutableStateOf(false) }
     var colorButtonPos by remember { mutableStateOf(Offset.Zero) }
+    val refState by controller.refs.state.collectAsState()
+    val refsOpen = refState.open
 
     Surface(color = CanvasColors.Bar, modifier = modifier.fillMaxWidth().height(48.dp)) {
         Row(
@@ -248,6 +254,9 @@ private fun TopBar(
             }
             BarIcon(Icons.Filled.Transform, stringResource(R.string.tool_transform), selected = tool == Tool.TRANSFORM) {
                 if (tool != Tool.TRANSFORM) controller.setTool(Tool.TRANSFORM)
+            }
+            BarIcon(Icons.Filled.Image, stringResource(R.string.references), selected = refsOpen) {
+                controller.refs.toggleOpen()
             }
             Box {
                 BarIcon(Icons.Filled.Layers, stringResource(R.string.layers), selected = layersOpen) { layersOpen = true }
