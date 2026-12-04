@@ -251,4 +251,9 @@
     <string name="param_transparent">Transparent paint</string>
     <string name="param_transparent_desc">Overlapping colors mix like glazes (yellow over blue gives green).</string>
     <string name="param_tilt_roundness">Tilt → flat tip</string>
+    <string name="brush_colored_pencil">Colored pencil</string>
+    <string name="brush_gouache">Gouache</string>
+    <string name="brush_oil">Oil paint</string>
+    <string name="param_tooth_fineness">Grain fineness</string>
+    <string name="param_tooth_fineness_desc">Low: the pigment follows the paper structure. High: fine, pixel-sized grain like graphite or charcoal dust.</string>
 </resources>

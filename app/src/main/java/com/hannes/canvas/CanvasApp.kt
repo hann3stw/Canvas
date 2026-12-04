@@ -25,7 +25,7 @@ class CanvasApp : Application() {
         brushes = BrushLibrary(this)
         // Generate the procedural brush textures up front so the first stroke doesn't stall.
         Thread({
-            (listOf(PaperType.CLOUDS) + PaperType.entries.map { it.texture } + BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
+            (listOf(PaperType.CLOUDS, PaperType.FINE) + PaperType.entries.map { it.texture } + BrushTextures.builtinShapes + BrushTextures.builtinGrains).forEach { BrushTextures.get(it) }
         }, "BrushTextures").apply { priority = Thread.MIN_PRIORITY }.start()
         controller = CanvasController(this, settings, brushes)
         syncLanguage()

@@ -322,6 +322,7 @@ class CanvasEngine(
         if (seg.begin) {
             if (strokeActive) bakeStroke() // safety: never lose a previous stroke
             strokeActive = doc.current != null
+            pullDir[0] = 0f; pullDir[1] = 0f
             strokeStyle = seg.style
             strokeBounds.setEmpty()
             if (strokeActive && seg.style.smudge) beginSmudge()
@@ -395,6 +396,21 @@ class CanvasEngine(
         if (d.count > 0) out.union(floor(l).toInt(), floor(t).toInt(), ceil(r).toInt(), ceil(b).toInt())
     }
 
+    /** Stroke direction of the latest dabs (unit vector), for picking up paint behind the brush. */
+    private val pullDir = floatArrayOf(0f, 0f)
+
+    private fun updatePullDir(d: DabBuffer) {
+        if (d.count < 2) return
+        val a = d.data
+        val last = (d.count - 1) * DabBuffer.STRIDE
+        val dx = a[last] - a[0]
+        val dy = a[last + 1] - a[1]
+        val len = kotlin.math.sqrt(dx * dx + dy * dy)
+        if (len < 0.5f) return
+        pullDir[0] = dx / len
+        pullDir[1] = dy / len
+    }
+
     private fun drawDabs(d: DabBuffer, mvp: FloatArray, mode: Int, style: StrokeStyle) {
         val n = d.count * DabBuffer.STRIDE
         if (dabFloats.capacity() < n) dabFloats = Gl.floatBuffer(n * 2)
@@ -434,6 +450,9 @@ class CanvasEngine(
             GLES30.glUniform1i(loc(progDab, "uOutMode"), 2)
             bindTex(2, document?.current?.target?.texture ?: 0, progDab, "uLayer")
             GLES30.glUniform2f(loc(progDab, "uDocSize"), docWidth.toFloat(), docHeight.toFloat())
+            updatePullDir(d)
+            val pull = brush.wetPull.coerceIn(0f, 1f) * 1.5f
+            GLES30.glUniform2f(loc(progDab, "uPull"), pullDir[0] * pull, pullDir[1] * pull)
             GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         } else if (mode == MODE_COLOR) {
@@ -495,7 +514,7 @@ class CanvasEngine(
         bindTex(0, compB.texture, progBake, "uLayerCopy")
         setStrokeUniforms(progBake, style, layer.alphaLock, usePred = false)
         drawRect(progBake, docProj, r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
-        unbindTextures(7)
+        unbindTextures(8)
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
 
         clearStrokeRegion(r)
@@ -667,12 +686,12 @@ class CanvasEngine(
             )
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        unbindTextures(7)
+        unbindTextures(8)
     }
 
     /**
      * Stroke uniforms of [Shaders.STROKE_LIB]. Texture units: 2 stroke, 3 prediction,
-     * 4 per-dab color, 5 paper, 6 pigment clouds (0 and 1 belong to the calling shader).
+     * 4 per-dab color, 5 paper, 6 pigment clouds, 7 fine grain (0 and 1 belong to the calling shader).
      */
     private fun setStrokeUniforms(prog: Int, style: StrokeStyle, alphaLock: Boolean, usePred: Boolean) {
         val b = style.brush
@@ -698,6 +717,9 @@ class CanvasEngine(
         bindTex(6, textureFor(PaperType.CLOUDS, repeat = true), prog, "uClouds")
         GLES30.glUniform1f(loc(prog, "uCloudScale"), PaperType.CLOUDS_SCALE * 256f)
         GLES30.glUniform2f(loc(prog, "uNoiseOffset"), style.noiseX, style.noiseY)
+        GLES30.glUniform1f(loc(prog, "uToothFine"), b.toothFineness.coerceIn(0f, 1f))
+        bindTex(7, textureFor(PaperType.FINE, repeat = true), prog, "uFine")
+        GLES30.glUniform1f(loc(prog, "uFineScale"), PaperType.FINE_SIZE.toFloat())
     }
 
     private fun unbindTextures(count: Int) {

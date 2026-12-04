@@ -41,6 +41,9 @@ uniform float uWetEdges;
 uniform float uEdgeRadius; // document px
 uniform float uGranulation;
 uniform float uTooth;      // dry media catch on the paper peaks
+uniform float uToothFine;  // 0 paper structure .. 1 pixel-fine pigment grain
+uniform sampler2D uFine;
+uniform float uFineScale;  // document px per fine-grain tile
 uniform float uPigmentVar;
 uniform sampler2D uPaper;
 uniform float uPaperScale; // document px per paper tile
@@ -86,8 +89,10 @@ float strokeAlpha(vec2 doc) {
     if (uTooth > 0.0) {
         // light touch: only the peaks take pigment; more pressure / more layers fill the valleys
         float hp = texture(uPaper, doc / uPaperScale).r;
+        if (uToothFine > 0.0) hp = mix(hp, texture(uFine, doc / uFineScale).r, uToothFine);
         float depth = a * (2.6 - 1.4 * uTooth);
-        float m = smoothstep(0.88 - depth, 1.12 - depth, hp);
+        float soft = 0.12 - 0.06 * uToothFine;
+        float m = smoothstep(1.0 - depth - soft, 1.0 - depth + soft, hp);
         a *= mix(1.0, m * (0.6 + 0.5 * hp), uTooth);
     }
     if (uPigmentVar > 0.0) {
@@ -267,6 +272,7 @@ uniform vec2 uGrainOffset; // document px
 uniform float uBoost;      // saturation of shape x grain (dense Procreate spacing)
 uniform int uOutMode;   // 0 coverage into R, 1 premultiplied uniform color, 2 premultiplied dab color, 3 smudge
 uniform vec2 uDelta;    // smudge: offset to the previous dab (document px)
+uniform vec2 uPull;     // wet mix: pick up paint from behind the dab (stroke direction, in radii)
 uniform vec4 uColor;    // straight rgb, a = opacity (mode 1)
 uniform sampler2D uLayer; // current layer (mode 2, wet mixing)
 uniform vec2 uDocSize;
@@ -307,7 +313,7 @@ void main() {
     } else {
         vec3 col = vColor.rgb;
         if (vColor.a > 0.0) {
-            vec4 l = texture(uLayer, vDocPos / uDocSize);
+            vec4 l = texture(uLayer, (vDocPos - uPull * vRadius) / uDocSize);
             if (l.a > 0.002) col = mix(col, l.rgb / l.a, vColor.a * l.a);
         }
         o = vec4(col * c, c);

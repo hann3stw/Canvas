@@ -246,4 +246,9 @@
     <string name="param_transparent">Lasierende Farbe</string>
     <string name="param_transparent_desc">Überlappende Farben mischen sich wie Lasuren (Gelb über Blau ergibt Grün).</string>
     <string name="param_tilt_roundness">Neigung → flache Spitze</string>
+    <string name="brush_colored_pencil">Buntstift</string>
+    <string name="brush_gouache">Gouache</string>
+    <string name="brush_oil">Ölfarbe</string>
+    <string name="param_tooth_fineness">Feinheit des Korns</string>
+    <string name="param_tooth_fineness_desc">Niedrig: das Pigment folgt der Papierstruktur. Hoch: feines, pixelgroßes Korn wie Graphit oder Kohlestaub.</string>
 </resources>

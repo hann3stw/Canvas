@@ -16,20 +16,36 @@ object BuiltinBrushes {
         "eraser_soft" -> R.string.brush_soft_eraser
         "eraser_hard" -> R.string.brush_hard_eraser
         "blender" -> R.string.brush_blender
+        "colored_pencil" -> R.string.brush_colored_pencil
+        "gouache" -> R.string.brush_gouache
+        "oil" -> R.string.brush_oil
         else -> null
     }
 
-    /** HB graphite: catches on the paper tooth, shades with the side when tilted. */
+    /**
+     * HB graphite: fine pixel-sized graphite grain. Light pressure leaves a sparse gray
+     * stipple, more pressure fills it in; tilting shades with the side of the lead.
+     */
     val pencil = Brush(
         id = "pencil", builtinKey = "pencil",
-        minSize = 1f, maxSize = 30f, defaultSize = 5f, defaultOpacity = 0.9f,
-        spacing = 0.08f, smoothing = 0.1f, hardness = 0.7f,
+        minSize = 1f, maxSize = 30f, defaultSize = 6f, defaultOpacity = 0.9f,
+        spacing = 0.06f, smoothing = 0.1f, hardness = 0.5f,
         rotationMode = RotationMode.PEN,
-        grain = "grain:paper", grainScale = 0.25f, grainDepth = 0.2f,
-        pressureSize = 0.3f, pressureOpacity = 0.85f,
-        tiltSize = 2.5f, tiltOpacity = 0.45f, tiltRoundness = 0.75f,
+        pressureSize = 0.4f, pressureOpacity = 0.9f,
+        tiltSize = 2.5f, tiltOpacity = 0.5f, tiltRoundness = 0.75f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.5f, taperOpacity = 0.3f,
-        paperTooth = 0.85f,
+        paperTooth = 0.85f, toothFineness = 0.9f,
+    )
+    /** Wax colored pencil: saturated, grainy on the paper, layers build up color. */
+    val coloredPencil = Brush(
+        id = "colored_pencil", builtinKey = "colored_pencil",
+        minSize = 1f, maxSize = 40f, defaultSize = 8f, defaultOpacity = 0.95f,
+        spacing = 0.06f, smoothing = 0.1f, hardness = 0.45f,
+        rotationMode = RotationMode.PEN,
+        pressureSize = 0.35f, pressureOpacity = 0.85f,
+        tiltSize = 2f, tiltOpacity = 0.45f, tiltRoundness = 0.7f,
+        taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.4f, taperOpacity = 0.3f,
+        paperTooth = 0.85f, toothFineness = 0.6f,
     )
     /** Technical pen: even line, ink sits slightly ragged on the paper fibres. */
     val fineliner = Brush(
@@ -76,23 +92,43 @@ object BuiltinBrushes {
     val chalk = Brush(
         id = "chalk", builtinKey = "chalk",
         minSize = 2f, maxSize = 160f, defaultSize = 30f,
-        spacing = 0.06f, scatter = 0.03f, smoothing = 0.12f, flow = 0.16f, buildUp = true,
-        hardness = 0.55f, roundness = 0.8f, rotationMode = RotationMode.PEN,
-        grain = "grain:rough", grainScale = 0.3f, grainDepth = 0.35f,
+        spacing = 0.06f, scatter = 0.03f, smoothing = 0.12f, flow = 0.2f, buildUp = true,
+        hardness = 0.45f, roundness = 0.8f, rotationMode = RotationMode.PEN,
+        grain = "grain:rough", grainScale = 0.3f, grainDepth = 0.25f,
         pressureSize = 0.25f, pressureOpacity = 0.8f,
         tiltSize = 1.6f, tiltOpacity = 0.3f, tiltRoundness = 0.6f,
-        paperTooth = 1f,
+        paperTooth = 1f, toothFineness = 0.4f,
     )
-    /** Vine charcoal: soft, smoky edges, strong paper texture, deep blacks with pressure. */
+    /** Vine charcoal: dense dark core, dusty speckled edges, deep blacks with pressure. */
     val charcoal = Brush(
         id = "charcoal", builtinKey = "charcoal",
-        minSize = 2f, maxSize = 220f, defaultSize = 36f,
-        spacing = 0.05f, smoothing = 0.12f, flow = 0.18f, buildUp = true,
-        hardness = 0.4f, roundness = 0.7f, rotationMode = RotationMode.PEN,
-        grain = "grain:paper", grainScale = 0.5f, grainDepth = 0.25f,
-        pressureSize = 0.3f, pressureOpacity = 0.9f, sizeJitter = 0.06f, opacityJitter = 0.15f,
+        minSize = 2f, maxSize = 220f, defaultSize = 30f,
+        spacing = 0.05f, smoothing = 0.12f, flow = 0.28f, buildUp = true,
+        hardness = 0.3f, roundness = 0.75f, rotationMode = RotationMode.PEN,
+        grain = "grain:paper", grainScale = 0.5f, grainDepth = 0.15f,
+        pressureSize = 0.35f, pressureOpacity = 0.9f, sizeJitter = 0.06f, opacityJitter = 0.1f,
         tiltSize = 1.8f, tiltOpacity = 0.35f, tiltRoundness = 0.6f,
-        paperTooth = 0.95f,
+        paperTooth = 1f, toothFineness = 0.6f,
+    )
+    /** Gouache: opaque, matte paint that mixes into wet color underneath, dry-brush at light pressure. */
+    val gouache = Brush(
+        id = "gouache", builtinKey = "gouache",
+        minSize = 4f, maxSize = 300f, defaultSize = 45f,
+        spacing = 0.04f, smoothing = 0.2f, hardness = 0.8f,
+        pressureSize = 0.5f, pressureOpacity = 0.15f,
+        taperEnd = 0.04f, taperSize = 0.4f,
+        paperTooth = 0.3f, toothFineness = 0.35f,
+        wetDilution = 0.2f, wetPull = 0.5f,
+    )
+    /** Oil paint: bristle marks that drag and blend the color underneath, runs dry over long strokes. */
+    val oil = Brush(
+        id = "oil", builtinKey = "oil",
+        minSize = 6f, maxSize = 300f, defaultSize = 55f,
+        spacing = 0.03f, smoothing = 0.2f,
+        shape = "tex:bristle", rotationMode = RotationMode.DIRECTION, densityBoost = 2.2f,
+        pressureSize = 0.4f, pressureOpacity = 0.1f,
+        paperTooth = 0.35f, toothFineness = 0.15f,
+        wetDilution = 0.25f, wetPull = 1f, wetCharge = 0.9f,
     )
     val softEraser = Brush(
         id = "eraser_soft", builtinKey = "eraser_soft",
@@ -113,7 +149,10 @@ object BuiltinBrushes {
         pressureSize = 0.25f, pressureOpacity = 0.9f,
     )
 
-    val all = listOf(pencil, fineliner, ink, marker, airbrush, watercolor, chalk, charcoal, blender, softEraser, hardEraser)
+    val all = listOf(
+        pencil, coloredPencil, fineliner, ink, marker, airbrush, watercolor, gouache, oil, chalk, charcoal,
+        blender, softEraser, hardEraser,
+    )
     val defaultFavorites = listOf("pencil", "ink", "marker", "watercolor")
     const val DEFAULT_BRUSH = "ink"
     const val DEFAULT_ERASER = "eraser_hard"

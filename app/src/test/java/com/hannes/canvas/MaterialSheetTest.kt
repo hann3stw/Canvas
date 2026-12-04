@@ -28,15 +28,33 @@ class MaterialSheetTest {
         }
 
     /** Applies one stroke to a premultiplied RGBA float layer, like applyStroke() in the shader. */
-    private fun apply(layer: FloatArray, alpha: FloatArray, color: Int, opacity: Float, multiply: Boolean) {
-        val sr = ((color shr 16) and 0xFF) / 255f
-        val sg = ((color shr 8) and 0xFF) / 255f
-        val sb = (color and 0xFF) / 255f
+    private fun apply(
+        layer: FloatArray, alpha: FloatArray, color: Int, opacity: Float, multiply: Boolean,
+        pickup: Float = 0f, offX: Int = 0, offY: Int = 0,
+    ) {
+        val cr = ((color shr 16) and 0xFF) / 255f
+        val cg = ((color shr 8) and 0xFF) / 255f
+        val cb = (color and 0xFF) / 255f
+        val before = if (pickup > 0f) layer.copyOf() else layer
         for (i in alpha.indices) {
             val k = (alpha[i] * opacity).coerceIn(0f, 1f)
             if (k <= 0f) continue
             val o = i * 4
             val la = layer[o + 3]
+            var sr = cr; var sg = cg; var sb = cb
+            if (pickup > 0f) {
+                // wet mix (DAB_FS mode 2): paint takes on the color found behind the brush
+                val x = (i % w - offX).coerceIn(0, w - 1)
+                val y = (i / w - offY).coerceIn(0, h - 1)
+                val q = (y * w + x) * 4
+                val pa = before[q + 3]
+                if (pa > 0.002f) {
+                    val t = pickup * pa
+                    sr += (before[q] / pa - sr) * t
+                    sg += (before[q + 1] / pa - sg) * t
+                    sb += (before[q + 2] / pa - sb) * t
+                }
+            }
             if (multiply) {
                 val lr = if (la > 0f) layer[o] / la else 1f
                 val lg = if (la > 0f) layer[o + 1] / la else 1f
@@ -60,9 +78,16 @@ class MaterialSheetTest {
         val mul = b.transparentPigment
         // 1: S-curve with pressure swell
         apply(layer, BrushPreview.coverage(b, w / 2, h, size, paper, seed = 11).let { pad(it, w / 2, h) }, c1, op, mul)
-        // 2: light pressure line, 3: heavy line crossing it in a second color
+        // 2: light pressure line, 3: heavy line crossing it in a second color (wet paint picks up the first)
         apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.2f, w * 0.95f, h * 0.35f, 0.15f, 0.35f), 22), c1, op, mul)
-        apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.6f, h * 0.85f, w * 0.85f, h * 0.15f, 0.5f, 1f), 33), c2, op, mul)
+        val wet = (b.wetDilution * (1f + 0.5f * b.wetPull)).coerceIn(0f, 1f)
+        val x0 = w * 0.6f; val y0 = h * 0.85f; val x1 = w * 0.85f; val y1 = h * 0.15f
+        val len = kotlin.math.hypot(x1 - x0, y1 - y0)
+        val pull = b.wetPull * 1.5f * size * 0.5f
+        apply(
+            layer, BrushPreview.coverage(b, w, h, size, paper, line(x0, y0, x1, y1, 0.5f, 1f), 33), c2, op, mul,
+            pickup = wet, offX = ((x1 - x0) / len * pull).toInt(), offY = ((y1 - y0) / len * pull).toInt(),
+        )
         // 4: tilted pen (side shading)
         apply(layer, BrushPreview.coverage(b, w, h, size, paper, line(w * 0.55f, h * 0.7f, w * 0.97f, h * 0.62f, 0.4f, 0.7f, tilt = 1.25f), 44), c1, op, mul)
         return layer
@@ -96,6 +121,9 @@ class MaterialSheetTest {
         val outDir = System.getProperty("brushPreviewDir")?.let { File(it, "material").apply { mkdirs() } }
         val colors = mapOf(
             "pencil" to (0x3C3C44 to 0x3C3C44),
+            "colored_pencil" to (0xD8443A to 0x2E6FD0),
+            "gouache" to (0x202024 to 0xF0386A),
+            "oil" to (0x2E6FD0 to 0xF2C230),
             "fineliner" to (0x15151A to 0x1E3C8C),
             "ink" to (0x101014 to 0x101014),
             "marker" to (0xF08A24 to 0x2E7FD8),

@@ -96,6 +96,9 @@ object BrushPreview {
         val cloudScale = PaperType.CLOUDS_SCALE * 256f
         val paperScale = paper.scale * BrushTextures.PAPER_SIZE
         val radius = (sizePx * 0.16f).coerceIn(2f, 36f)
+        val fineW = b.toothFineness.coerceIn(0f, 1f)
+        val fine = if (fineW > 0f) BrushTextures.get(PaperType.FINE) else null
+        val fineScale = PaperType.FINE_SIZE.toFloat()
         fun at(x: Float, y: Float): Float {
             val xi = (x).toInt(); val yi = (y).toInt()
             if (xi < 0 || yi < 0 || xi >= w || yi >= h) return 0f
@@ -131,9 +134,13 @@ object BrushPreview {
             }
             if (a <= 0f) continue
             if (tooth > 0f && paperTex != null) {
-                val hp = paperTex.sample(px / paperScale, py / paperScale, wrap = true)
+                var hp = paperTex.sample(px / paperScale, py / paperScale, wrap = true)
+                if (fineW > 0f && fine != null) {
+                    hp += (fine.sample(px / fineScale, py / fineScale, wrap = true) - hp) * fineW
+                }
                 val depth = a * (2.6f - 1.4f * tooth)
-                val m = smoothstep(0.88f - depth, 1.12f - depth, hp)
+                val soft = 0.12f - 0.06f * fineW
+                val m = smoothstep(1f - depth - soft, 1f - depth + soft, hp)
                 a *= 1f + (m * (0.6f + 0.5f * hp) - 1f) * tooth
             }
             if (pv > 0f) {

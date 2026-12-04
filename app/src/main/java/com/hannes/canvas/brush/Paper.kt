@@ -27,6 +27,9 @@ enum class PaperType(
         /** Low-frequency pigment variation (watercolor blooms, ragged edges). */
         const val CLOUDS = "paper:clouds"
         const val CLOUDS_SCALE = 3f
+        /** Pixel-scale pigment grain (graphite, charcoal dust); 1 document px per texel. */
+        const val FINE = "paper:fine"
+        const val FINE_SIZE = 256
         val DEFAULT = DRAWING
         fun of(name: String?) = entries.firstOrNull { it.name == name } ?: DEFAULT
     }

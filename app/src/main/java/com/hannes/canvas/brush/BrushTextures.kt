@@ -66,7 +66,7 @@ object BrushTextures {
 
     val builtinShapes = listOf(
         Brush.SHAPE_ROUND, "tex:soft", "tex:pencil", "tex:marker", "tex:chalk",
-        "tex:charcoal", "tex:watercolor", "tex:splatter",
+        "tex:charcoal", "tex:watercolor", "tex:splatter", "tex:bristle", "tex:flat",
     )
     val builtinGrains = listOf("grain:paper", "grain:rough", "grain:canvas", "grain:watercolor", "grain:noise")
 
@@ -321,6 +321,9 @@ object BrushTextures {
                 val rim = 0.55f * exp(-((d - edge + 0.06f) / 0.07f).let { it * it })
                 if (d >= 0.95f) 0f else (body + rim) * (0.8f + 0.2f * fbm(22, 16, 2, u, v))
             }
+            // bristle brushes: streaks run along the dab x axis (the stroke direction)
+            "tex:bristle" -> bristles(id, n, seed = 131, count = 46, flat = false)
+            "tex:flat" -> bristles(id, n, seed = 137, count = 70, flat = true)
             "tex:splatter" -> {
                 val rnd = java.util.Random(42)
                 val dots = List(26) {
@@ -338,6 +341,35 @@ object BrushTextures {
                 }
             }
             else -> null
+        }
+    }
+
+    /**
+     * Bristle dab: thin parallel streaks of different strength across a round or flat
+     * envelope. With dense spacing the streaks line up into continuous bristle marks.
+     */
+    private fun bristles(id: String, n: Int, seed: Int, count: Int, flat: Boolean): GrayTexture {
+        val rnd = java.util.Random(seed.toLong())
+        val pos = FloatArray(count) { rnd.nextFloat() * 2f - 1f }
+        val width = FloatArray(count) { 0.012f + rnd.nextFloat() * 0.03f }
+        val strength = FloatArray(count) { 0.35f + 0.65f * rnd.nextFloat() }
+        return build(id, n) { u, v ->
+            val x = u * 2 - 1; val y = v * 2 - 1
+            var s = 0f
+            for (i in 0 until count) {
+                val d = (y - pos[i]) / width[i]
+                s += strength[i] * exp(-d * d)
+            }
+            // thick paint: bristles only groove the surface, they do not leave gaps
+            val streak = (0.62f + 0.38f * s.coerceIn(0f, 1f)) * (0.88f + 0.12f * fbm(seed + 1, 8, 2, u * 0.3f, v))
+            val env = if (flat) {
+                val ex = abs(x) / (0.55f + 0.1f * fbm(seed + 2, 4, 2, 0.5f, v))
+                (1f - smooth(0.7f, 1f, ex)) * (1f - smooth(0.82f, 0.98f, abs(y)))
+            } else {
+                val ragged = 0.86f + 0.12f * fbm(seed + 2, 6, 2, u, v)
+                1f - smooth(ragged - 0.2f, ragged, sqrt(x * x + y * y))
+            }
+            streak * env
         }
     }
 
@@ -428,6 +460,22 @@ object BrushTextures {
                     0.8f * w + 0.2f * fbm(97, 64, 3, u, v)
                 }
                 toTexture(id, n, equalize(h))
+            }
+            "paper:fine" -> {
+                // pigment-grain scale: one texel per document pixel, slightly clumped
+                val m = 256
+                val rnd = java.util.Random(111)
+                val white = FloatArray(m * m) { rnd.nextFloat() }
+                val h = FloatArray(m * m)
+                for (y in 0 until m) for (x in 0 until m) {
+                    var nb = 0f
+                    for (j in -1..1) for (i in -1..1) {
+                        if (i == 0 && j == 0) continue
+                        nb += white[Math.floorMod(y + j, m) * m + Math.floorMod(x + i, m)]
+                    }
+                    h[y * m + x] = 0.72f * white[y * m + x] + 0.28f * nb / 8f
+                }
+                toTexture(id, m, equalize(h))
             }
             "paper:clouds" -> build(id, 256) { u, v -> smooth(0.2f, 0.8f, fbm(101, 4, 5, u, v, 0.55f)) }
             else -> null

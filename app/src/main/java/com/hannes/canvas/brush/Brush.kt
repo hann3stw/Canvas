@@ -129,6 +129,8 @@ data class Brush(
     // Medium (real material behaviour)
     /** Dry media: pigment catches on the paper peaks, pressure fills the valleys (0..1). */
     val paperTooth: Float = 0f,
+    /** Grain of the tooth: 0 = paper structure, 1 = pixel-fine pigment grain (graphite, dust). */
+    val toothFineness: Float = 0f,
     /** Wet media: crisp, darker drying edges (0..1). */
     val wetEdges: Float = 0f,
     /** Pigment settles in the paper valleys (0..1). */
