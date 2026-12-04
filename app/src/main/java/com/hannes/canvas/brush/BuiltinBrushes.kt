@@ -32,7 +32,7 @@ object BuiltinBrushes {
         spacing = 0.06f, smoothing = 0.1f, hardness = 0.5f,
         rotationMode = RotationMode.PEN,
         pressureSize = 0.4f, pressureOpacity = 0.9f,
-        tiltSize = 2.5f, tiltOpacity = 0.5f, tiltRoundness = 0.75f,
+        tiltSize = 5f, tiltOpacity = 0.5f, tiltRoundness = 0.5f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.5f, taperOpacity = 0.3f,
         paperTooth = 0.85f, toothFineness = 0.9f,
     )
@@ -46,7 +46,7 @@ object BuiltinBrushes {
         rotationMode = RotationMode.PEN,
         pressureSize = 0.3f, pressureOpacity = 1f,
         pressureOpacityCurve = listOf(0f, 0f, 0.25f, 0.144f, 0.5f, 0.379f, 0.75f, 0.668f, 1f, 1f),
-        tiltSize = 2f, tiltOpacity = 0.25f, tiltRoundness = 0.7f,
+        tiltSize = 4f, tiltOpacity = 0.3f, tiltRoundness = 0.5f,
         taperStart = 0.02f, taperEnd = 0.03f, taperSize = 0.4f, taperOpacity = 0.3f,
         paperTooth = 0.85f, toothFineness = 0.6f,
         // Wax-based pigment: a second color glazes over the first and mixes (yellow over blue = green).
@@ -101,7 +101,7 @@ object BuiltinBrushes {
         hardness = 0.45f, roundness = 0.8f, rotationMode = RotationMode.PEN,
         grain = "grain:rough", grainScale = 0.3f, grainDepth = 0.25f,
         pressureSize = 0.25f, pressureOpacity = 0.8f,
-        tiltSize = 1.6f, tiltOpacity = 0.3f, tiltRoundness = 0.6f,
+        tiltSize = 3.5f, tiltOpacity = 0.3f, tiltRoundness = 0.45f,
         paperTooth = 1f, toothFineness = 0.4f,
         // Pastel pigment sits on top of the color underneath and mixes with it.
         pigmentLayering = true,
@@ -114,7 +114,7 @@ object BuiltinBrushes {
         hardness = 0.3f, roundness = 0.75f, rotationMode = RotationMode.PEN,
         grain = "grain:paper", grainScale = 0.5f, grainDepth = 0.15f,
         pressureSize = 0.35f, pressureOpacity = 0.9f, sizeJitter = 0.06f, opacityJitter = 0.1f,
-        tiltSize = 1.8f, tiltOpacity = 0.35f, tiltRoundness = 0.6f,
+        tiltSize = 3.5f, tiltOpacity = 0.35f, tiltRoundness = 0.45f,
         paperTooth = 1f, toothFineness = 0.6f,
     )
     /**

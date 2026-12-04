@@ -263,4 +263,8 @@
     <string name="param_color_stretch">Drag color</string>
     <string name="param_pigment_layering">Mix layers like pigment</string>
     <string name="param_pigment_layering_desc">Colored pencil, crayon: a new color mixes with the color underneath (yellow over blue gives green).</string>
+    <string name="pen_test">Pen test</string>
+    <string name="pen_test_hint">Draw or hover here with the pen</string>
+    <string name="pen_test_values">Pressure %1$d %%   ·   Tilt %2$d° (max %3$d°)   ·   Direction %4$d°</string>
+    <string name="pen_test_desc">Tilt is the angle from upright. Pencil, colored pencil, chalk and charcoal draw with the side of the lead from about 30°. If tilt always stays 0°, the device does not report it.</string>
 </resources>

@@ -357,7 +357,7 @@ private fun Section(res: Int) {
 private fun DynamicsTab(b: Brush, set: (Brush) -> Unit) {
     PercentSlider(R.string.param_pressure_size, b.pressureSize, 0f, 1f) { set(b.copy(pressureSize = it)) }
     PercentSlider(R.string.param_pressure_opacity, b.pressureOpacity, 0f, 1f) { set(b.copy(pressureOpacity = it)) }
-    PercentSlider(R.string.param_tilt_size, b.tiltSize, 0f, 3f) { set(b.copy(tiltSize = it)) }
+    PercentSlider(R.string.param_tilt_size, b.tiltSize, 0f, 6f) { set(b.copy(tiltSize = it)) }
     PercentSlider(R.string.param_tilt_opacity, b.tiltOpacity, 0f, 1f) { set(b.copy(tiltOpacity = it)) }
     PercentSlider(R.string.param_tilt_roundness, b.tiltRoundness, 0f, 1f) { set(b.copy(tiltRoundness = it)) }
     PercentSlider(R.string.param_size_jitter, b.sizeJitter, 0f, 1f) { set(b.copy(sizeJitter = it)) }

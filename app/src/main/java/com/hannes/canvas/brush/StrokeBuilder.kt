@@ -301,7 +301,15 @@ class StrokeBuilder {
         state.traveled = start + len
     }
 
-    private fun tiltNorm(tilt: Float) = (tilt / (PI / 2).toFloat()).coerceIn(0f, 1f)
+    /**
+     * How far the pen lies on its side, 0..1. In a normal writing grip (up to ~28° from upright)
+     * the tip draws; from there the side of the lead touches more and more, fully at ~60°
+     * (about the most a stylus reports).
+     */
+    private fun tiltNorm(tilt: Float): Float {
+        val t = ((tilt - TILT_SIDE_START) / (TILT_SIDE_FULL - TILT_SIDE_START)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
 
     private fun speedNorm() = (state.speed / 4f).coerceIn(0f, 1f)
 
@@ -368,7 +376,7 @@ class StrokeBuilder {
             }
             var angle = Math.toRadians(b.angle.toDouble()).toFloat()
             // tilted pen: the tip touches with its side, an ellipse along the pen
-            val round = if (b.tiltRoundness > 0f) (1f - b.tiltRoundness.coerceIn(0f, 0.95f) * tiltN * tiltN) else 1f
+            val round = if (b.tiltRoundness > 0f) (1f - b.tiltRoundness.coerceIn(0f, 0.95f) * tiltN) else 1f
             when (b.rotationMode) {
                 RotationMode.DIRECTION -> angle += state.dir
                 RotationMode.PEN -> angle += orientation
@@ -432,6 +440,9 @@ class StrokeBuilder {
     private companion object {
         /** Floats per control point: x, y, pressure, tilt, orientation. */
         const val CP = 5
+        /** Pen tilt (radians from upright) where the side of the lead starts / fully touches. */
+        const val TILT_SIDE_START = 0.5f
+        const val TILT_SIDE_FULL = 1.05f
     }
 }
 

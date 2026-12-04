@@ -164,6 +164,7 @@ fun SettingsScreen(repo: SettingsRepository, onBack: () -> Unit, onOpenButtonTes
                         }
                     }
                 }
+                item { PenTestPad() }
                 item {
                     SwitchRow(stringResource(R.string.settings_prediction), stringResource(R.string.settings_prediction_desc), s.motionPrediction) { v ->
                         repo.update { it.copy(motionPrediction = v) }
